@@ -6,6 +6,20 @@ import WalletRepository from "../repositories/walletRepo";
 import Razorpay from "razorpay";
 import { requireEnv } from "../config/env";
 
+/** Emails are best-effort: a mail failure must never fail (or crash) a booking. */
+const notify = (to: string, subject: string, text: string) =>
+  sendMail(to, subject, text).catch((err: Error) =>
+    console.error(`Failed to send "${subject}" email:`, err.message)
+  );
+
+function validateRide(numSeats: number, pricePerSeat: number, riderId: string, rideDate: string): string | null {
+  if (!riderId) return "riderId is required";
+  if (!Number.isInteger(numSeats) || numSeats < 1 || numSeats > 8) return "numSeats must be between 1 and 8";
+  if (!(pricePerSeat > 0)) return "pricePerSeat must be greater than 0";
+  if (!rideDate || Number.isNaN(Date.parse(rideDate))) return "rideDate is invalid";
+  return null;
+}
+
 const rideRepository = new RideRepository();
 const walletRepository = new WalletRepository();
 
@@ -30,6 +44,9 @@ export default class PublishRideUseCase {
     riderId: string
   ) => {
     try {
+      const invalid = validateRide(numSeats, pricePerSeat, riderId, rideDate);
+      if (invalid) return { message: invalid };
+
       const date = rideDate.split("T")[0];
       const dateToCheck = `${date}T00:00:00.000+00:00`;
       // Find existing rides for the same date
@@ -141,6 +158,8 @@ export default class PublishRideUseCase {
           additionalInfo: ride.additionalInfo,
           status: ride.status,
           passengers: ride.passengers,
+          riderId: ride.riderId,
+          _id: String(ride._id),
         };
         return { ...response };
       } else {
@@ -165,7 +184,6 @@ export default class PublishRideUseCase {
       const dateToCheck = `${rideDate}T00:00:00.000+00:00`;
       const existingRides = await rideRepository.findRideByDate(dateToCheck);
 
-      console.log(existingRides, "ithhh");
 
       const filteredRides = [];
 
@@ -190,7 +208,6 @@ export default class PublishRideUseCase {
           console.error("Error calculating distance:", error);
         }
       }
-      console.log("filteredd..rides..", filteredRides);
       return { rides: filteredRides };
     } catch (error) {
       console.error("Error in Searching Ride:", error);
@@ -220,15 +237,18 @@ export default class PublishRideUseCase {
       const amountVoyaGo = Math.round(amountInRupees * 0.07); // 7% of the amount
       const amountRider = Math.round(amountInRupees - amountVoyaGo);
   
-      // Update ride and check booking status
-      const booking = await rideRepository.findByIdAndUpdateRide(
+      // Atomic, idempotent seat booking (see RideRepository.bookSeat)
+      const booking = await rideRepository.bookSeat(
         id,
-        passengerImage,
-        passengerName,
-        passengerPhone,
-        passengerId,
+        { id: passengerId, name: passengerName, phoneNumber: passengerPhone, image: passengerImage },
+        paymentId,
       );
-  
+
+      if (booking === "duplicate") {
+        // Same payment delivered twice: already booked and recorded, don't double-charge the ledger.
+        return { message: "success" };
+      }
+
       if (booking === "success") {
         console.log("Booked Successfully");
   
@@ -245,7 +265,7 @@ export default class PublishRideUseCase {
           `Thank you for choosing VoyaGo. Have a safe journey!\n\n` +
           `Best regards,\nVoyaGo Team`;
   
-        sendMail(passengerEmail, passengerSubject, passengerText);
+        notify(passengerEmail, passengerSubject, passengerText);
   
         // Email to the rider
         const riderSubject = "New Ride Booking";
@@ -261,7 +281,7 @@ export default class PublishRideUseCase {
           `Thank you for being a part of the VoyaGo community. We wish you a great journey!\n\n` +
           `Best regards,\nVoyaGo Team`;
   
-        sendMail(riderEmail, riderSubject, riderText);
+        notify(riderEmail, riderSubject, riderText);
   
         // Push transactions to wallets
         await walletRepository.addTransaction(
@@ -329,16 +349,17 @@ export default class PublishRideUseCase {
     }
   };
 
-  cancelRide = async (id: string): Promise<{ message: string }> => {
+  cancelRide = async (id: string, requesterId: string): Promise<{ message: string }> => {
     try {
-      const response = await rideRepository.findByIdAndUpdate(id);
-  
-      if (response.message === 'RideUpdated') {
-        return { message: 'success' };
-      } else {
-        console.warn(`Cancel ride failed for ID ${id}: ${response.message}`);
-        return { message: 'Request Failed' };
-      }
+      if (!requesterId) return { message: 'Forbidden' };
+      const result = await rideRepository.cancelByRider(id, requesterId);
+      const messages = {
+        cancelled: 'success',
+        not_found: 'Ride not found',
+        forbidden: 'Forbidden',
+        already_cancelled: 'Ride is already cancelled',
+      } as const;
+      return { message: messages[result] };
     } catch (error) {
       console.error(`Error canceling ride with ID ${id}:`, (error as Error).message);
       return { message: `Error: ${(error as Error).message}` };

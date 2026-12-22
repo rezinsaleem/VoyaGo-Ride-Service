@@ -6,6 +6,7 @@ interface Passenger {
   name: string;
   phoneNumber: number;
   image: string;
+  paymentId?: string;
 }
 
 // Define the Ride interface
@@ -106,6 +107,8 @@ const RideSchema: Schema = new Schema(
         name: { type: String, required: true },
         phoneNumber: { type: Number, required: true },
         image : {type: String, required: true},
+        // Razorpay payment that paid for this seat; makes booking idempotent.
+        paymentId: { type: String },
       }],
       required: true,
       default: [],
