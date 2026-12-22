@@ -10,7 +10,6 @@ const schema = z.object({
   GRPC_HOST: z.string().min(1).default('0.0.0.0'),
   GRPC_PORT: z.coerce.number().int().positive().default(50003),
   MONGO_URI: z.string().min(1).default('mongodb://localhost:27017/VoyaGo-Ride'),
-  GOOGLE_MAPS_API_KEY: optional,
   RAZORPAY_KEY_ID: optional,
   RAZORPAY_KEY_SECRET: optional,
   SMTP_USER: optional,

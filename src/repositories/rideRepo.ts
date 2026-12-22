@@ -2,19 +2,39 @@
 
 import { PublishRideInterface } from "../utilities/interface";
 import rideModel from "../entities/ride";
+import { EARTH_RADIUS_KM, LatLng } from "../utilities/geo";
 
 export default class RideRepository {
 
-  async findRideByDate(date: string) {
-    try {
-      return await rideModel.find({
-        rideDate: { $gte: date }, 
-        status: "available" 
-      }).lean();
-    } catch (error) {
-      console.error("Error finding active ride:", error);
-      throw new Error("Error finding active ride");
-    }
+  /**
+   * Available rides on a given day whose start is within `radiusKm` of `from` and
+   * whose end is within `radiusKm` of `to`. Runs entirely in MongoDB on 2dsphere
+   * indexes (previously: two paid Distance Matrix calls per ride, in a loop).
+   */
+  async findNearby(from: LatLng, to: LatLng, day: { start: Date; end: Date }, radiusKm: number) {
+    const radians = radiusKm / EARTH_RADIUS_KM;
+    return rideModel
+      .find({
+        status: "available",
+        numSeats: { $gt: 0 },
+        rideDate: { $gte: day.start, $lt: day.end },
+        start_location: { $geoWithin: { $centerSphere: [[from.lng, from.lat], radians] } },
+        end_location: { $geoWithin: { $centerSphere: [[to.lng, to.lat], radians] } },
+      })
+      .lean();
+  }
+
+  /** One-off, idempotent: add GeoJSON points to rides created before geo search existed. */
+  async backfillLocations(): Promise<number> {
+    const result = await rideModel.updateMany({ start_location: { $exists: false } }, [
+      {
+        $set: {
+          start_location: { type: "Point", coordinates: ["$start_lng", "$start_lat"] },
+          end_location: { type: "Point", coordinates: ["$end_lng", "$end_lat"] },
+        },
+      },
+    ]);
+    return result.modifiedCount;
   }
 
   async findActiveRide(riderId: string, rideDate: string) {

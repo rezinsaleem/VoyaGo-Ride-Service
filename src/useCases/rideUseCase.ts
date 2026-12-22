@@ -1,6 +1,6 @@
 import RideRepository from "../repositories/rideRepo";
 import { PublishRideInterface } from "../utilities/interface";
-import getDistance from "../services/getDistance";
+import { SEARCH_RADIUS_KM, distanceKm, isValidLatLng, utcDayRange } from "../utilities/geo";
 import { sendMail } from "../services/sendMail";
 import WalletRepository from "../repositories/walletRepo";
 import Razorpay from "razorpay";
@@ -173,42 +173,33 @@ export default class PublishRideUseCase {
   searchRides = async (
     start_lat: number,
     start_lng: number,
-    start_address: string,
+    _start_address: string,
     end_lat: number,
     end_lng: number,
-    end_address: string,
+    _end_address: string,
     date: string
   ) => {
     try {
-      const rideDate = date.split("T")[0];
-      const dateToCheck = `${rideDate}T00:00:00.000+00:00`;
-      const existingRides = await rideRepository.findRideByDate(dateToCheck);
-
-
-      const filteredRides = [];
-
-      for (const ride of existingRides) {
-        const rideStart = { lat: ride.start_lat, lng: ride.start_lng };
-        const rideEnd = { lat: ride.end_lat, lng: ride.end_lng };
-        const userStart = { lat: start_lat, lng: start_lng };
-        const userEnd = { lat: end_lat, lng: end_lng };
-
-        try {
-          const startDistance = await getDistance(userStart, rideStart);
-          const endDistance = await getDistance(userEnd, rideEnd);
-
-          if (startDistance <= 30 && endDistance <= 30) {
-            filteredRides.push({
-              ...ride,
-              startDistance,
-              endDistance,
-            });
-          }
-        } catch (error) {
-          console.error("Error calculating distance:", error);
-        }
+      const from = { lat: start_lat, lng: start_lng };
+      const to = { lat: end_lat, lng: end_lng };
+      const day = utcDayRange(date);
+      if (!isValidLatLng(from) || !isValidLatLng(to) || !day) {
+        return { message: "Invalid search: start, destination and date are required" };
       }
-      return { rides: filteredRides };
+
+      const rides = await rideRepository.findNearby(from, to, day, SEARCH_RADIUS_KM);
+
+      // Distances are straight-line (haversine), for ranking and display.
+      const ranked = rides
+        .map((ride) => ({
+          ...ride,
+          _id: String(ride._id),
+          startDistance: distanceKm(from, { lat: ride.start_lat, lng: ride.start_lng }),
+          endDistance: distanceKm(to, { lat: ride.end_lat, lng: ride.end_lng }),
+        }))
+        .sort((a, b) => a.startDistance + a.endDistance - (b.startDistance + b.endDistance));
+
+      return { rides: ranked };
     } catch (error) {
       console.error("Error in Searching Ride:", error);
       return { message: (error as Error).message };
@@ -232,11 +223,9 @@ export default class PublishRideUseCase {
   ) => {
     try {
       const amountInRupees = amount / 100;
-  
-      // Calculate amounts
-      const amountVoyaGo = Math.round(amountInRupees * 0.07); // 7% of the amount
+      const amountVoyaGo = Math.round(amountInRupees * 0.07); // 7% platform fee
       const amountRider = Math.round(amountInRupees - amountVoyaGo);
-  
+
       // Atomic, idempotent seat booking (see RideRepository.bookSeat)
       const booking = await rideRepository.bookSeat(
         id,
@@ -244,92 +233,65 @@ export default class PublishRideUseCase {
         paymentId,
       );
 
-      if (booking === "duplicate") {
-        // Same payment delivered twice: already booked and recorded, don't double-charge the ledger.
-        return { message: "success" };
+      if (booking === "failed") {
+        // Paid, but the ride filled up (or was cancelled) in the meantime: refund in full.
+        try {
+          const razorpay = new Razorpay({
+            key_id: requireEnv("RAZORPAY_KEY_ID", "Payments"),
+            key_secret: requireEnv("RAZORPAY_KEY_SECRET", "Payments"),
+          });
+          await razorpay.payments.refund(paymentId, { amount });
+          return { message: "Seats full, amount refunded successfully!" };
+        } catch (refundError) {
+          console.error("Refund failed:", (refundError as Error).message);
+          return { message: "Refund failed. Please contact support." };
+        }
       }
+
+      // "success" or "duplicate": write the ledger either way. Each entry is
+      // idempotent per payment, so a retry after a partial failure completes the
+      // ledger instead of skipping it or writing it twice.
+      await Promise.all([
+        walletRepository.addTransaction(passengerId, passengerName, "debit", amountInRupees,
+          `Payment for ride with Rider ${riderName}`, id, paymentId),
+        walletRepository.addTransaction(riderId, riderName, "credit", amountRider,
+          `Earnings from ride booking by Passenger ${passengerName}`, id, paymentId),
+        walletRepository.addTransaction("admin", "VoyaGo Admin", "credit", amountVoyaGo,
+          `Platform fee from ride booking by Passenger ${passengerName}`, id, paymentId),
+      ]);
 
       if (booking === "success") {
-        console.log("Booked Successfully");
-  
-        // Email to the passenger
-        const passengerSubject = "Ride Booking Confirmation";
-        const passengerText =
+        // Emails only for the first confirmation, never for a replay.
+        notify(
+          passengerEmail,
+          "Ride Booking Confirmation",
           `Hello ${passengerName},\n\n` +
-          `Your ride booking has been successfully confirmed!\n\n` +
-          `Ride Details:\n` +
-          `- Rider Name: ${riderName}\n` +
-          `- Rider Phone: ${riderPhone}\n` +
-          `- Amount Paid: ₹${amountInRupees} (via ${paymentType})\n\n` +
-          `If you have any questions or need assistance, feel free to contact the rider directly or reach out to our support team.\n\n` +
-          `Thank you for choosing VoyaGo. Have a safe journey!\n\n` +
-          `Best regards,\nVoyaGo Team`;
-  
-        notify(passengerEmail, passengerSubject, passengerText);
-  
-        // Email to the rider
-        const riderSubject = "New Ride Booking";
-        const riderText =
+            `Your ride booking has been successfully confirmed!\n\n` +
+            `Ride Details:\n` +
+            `- Rider Name: ${riderName}\n` +
+            `- Rider Phone: ${riderPhone}\n` +
+            `- Amount Paid: ₹${amountInRupees} (via ${paymentType})\n\n` +
+            `If you have any questions or need assistance, feel free to contact the rider directly or reach out to our support team.\n\n` +
+            `Thank you for choosing VoyaGo. Have a safe journey!\n\n` +
+            `Best regards,\nVoyaGo Team`,
+        );
+        notify(
+          riderEmail,
+          "New Ride Booking",
           `Hello ${riderName},\n\n` +
-          `A new booking has been made for your ride!\n\n` +
-          `Passenger Details:\n` +
-          `- Name: ${passengerName}\n` +
-          `- Phone: ${passengerPhone}\n` +
-          `- Email: ${passengerEmail}\n` +
-          `- Final Amount Paid: ₹${amountRider} after deducting the platform charge ₹${amountVoyaGo} (wallet)\n\n` +
-          `Please feel free to contact the passenger if needed.\n\n` +
-          `Thank you for being a part of the VoyaGo community. We wish you a great journey!\n\n` +
-          `Best regards,\nVoyaGo Team`;
-  
-        notify(riderEmail, riderSubject, riderText);
-  
-        // Push transactions to wallets
-        await walletRepository.addTransaction(
-          passengerId,
-          passengerName,
-          "debit",
-          amountInRupees,
-          `Payment for ride with Rider ${riderName}`,
-          id
+            `A new booking has been made for your ride!\n\n` +
+            `Passenger Details:\n` +
+            `- Name: ${passengerName}\n` +
+            `- Phone: ${passengerPhone}\n` +
+            `- Email: ${passengerEmail}\n` +
+            `- Final Amount Paid: ₹${amountRider} after deducting the platform charge ₹${amountVoyaGo} (wallet)\n\n` +
+            `Please feel free to contact the passenger if needed.\n\n` +
+            `Thank you for being a part of the VoyaGo community. We wish you a great journey!\n\n` +
+            `Best regards,\nVoyaGo Team`,
         );
-        await walletRepository.addTransaction(
-          riderId,
-          riderName,
-          "credit",
-          amountRider,
-          `Earnings from ride booking by Passenger ${passengerName}`,
-          id
-        );
-        await walletRepository.addTransaction(
-          "admin",
-          "VoyaGo Admin",
-          "credit",
-          amountVoyaGo,
-          `Platform fee from ride booking by Passenger ${passengerName}`,
-          id
-        );
-  
-        return { message: "success" };
-      } else if (booking === "failed") {
-        // Handle refund for failed booking
-        const razorpay = new Razorpay({
-          key_id: requireEnv("RAZORPAY_KEY_ID", "Payments"),
-          key_secret: requireEnv("RAZORPAY_KEY_SECRET", "Payments"),
-        });
-  
-        try {
-          const params = {
-            amount, // Full amount for refund
-          };
-          const refund = await razorpay.payments.refund(paymentId, params);
-          console.log("Refund successful:", refund);
-          return { message: "Seats full, amount refunded successfully!" }; // Early return
-      } catch (refundError) {
-        return { message: "Refund failed. Please contact support." }; // Early return
       }
-    }
 
-    return { message: "Error Booking Ride" }; 
+      return { message: "success" };
     } catch (error) {
       console.error("Error in paymentSuccess:", error);
       return { message: (error as Error).message };

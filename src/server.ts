@@ -6,6 +6,7 @@ import RideController from './controllers/rideController';
 
 const rideController = new RideController();
 import { connectDB, disconnectDB } from './config/mongo';
+import RideRepository from './repositories/rideRepo';
 
 // proto/ sits at the repo root, one level above both src/ and dist/.
 const PROTO_PATH = path.resolve(__dirname, '../proto/ride.proto');
@@ -39,6 +40,8 @@ server.addService(serviceDef, {
 
 async function start(): Promise<void> {
   await connectDB();
+  const backfilled = await new RideRepository().backfillLocations();
+  if (backfilled > 0) console.log(`Added geo points to ${backfilled} existing rides`);
   const address = `${env.GRPC_HOST}:${env.GRPC_PORT}`;
   await new Promise<void>((resolve, reject) => {
     server.bindAsync(address, grpc.ServerCredentials.createInsecure(), (err) =>

@@ -90,7 +90,6 @@ export default class RideController {
     } = call.request;
 
     try {
-      console.log(call.request);
       const response = await rideUseCase.searchRides(
         start_lat,
         start_lng,

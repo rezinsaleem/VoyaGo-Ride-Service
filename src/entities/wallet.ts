@@ -10,6 +10,7 @@ interface WalletTransaction {
   userId: string; // ID of the user involved in the transaction
   userName: string; // Name of the user involved in the transaction
   rideId: string;
+  paymentId?: string; // Payment that produced this entry; one entry per wallet per payment
 }
 
 export interface WalletInterface extends Document {
@@ -41,6 +42,7 @@ const WalletSchema: Schema = new Schema(
             required: true,
           },
           amount: { type: Number, required: true },
+          paymentId: { type: String },
           date: { type: Date, required: true, default: Date.now },
           payoutDate: {
             type: Date,

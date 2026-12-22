@@ -1,6 +1,6 @@
 # VoyaGo Ride Service
 
-Ride publishing (with overlap checks against the driver's other rides), route-based search, seat booking after payment, refunds when a ride is full, and the wallet ledger for passengers, drivers and the platform fee.
+Ride publishing (with overlap checks against the driver's other rides), geo search on 2dsphere indexes, seat booking that stays correct under concurrent payments, refunds when a ride is full, and a retry-safe wallet ledger for passengers, drivers and the platform fee.
 
 It is a gRPC service (contract in [`proto/`](proto/)) that the
 [API Gateway](https://github.com/rezinsaleem/VoyaGo-ApiGateway) calls. Architecture, the

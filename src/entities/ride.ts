@@ -1,4 +1,5 @@
 import mongoose, { Schema, Document } from 'mongoose';
+import { GeoPoint, toPoint } from '../utilities/geo';
 
 // Define the Passenger interface
 interface Passenger {
@@ -29,7 +30,18 @@ interface RideInterface extends Document {
   status: string;
   riderId: string;
   passengers: Passenger[];  // Define passengers as an array of Passenger objects
+  // Derived from the lat/lng fields; used by the geo search.
+  start_location?: GeoPoint;
+  end_location?: GeoPoint;
 }
+
+const PointSchema = new Schema(
+  {
+    type: { type: String, enum: ['Point'], required: true },
+    coordinates: { type: [Number], required: true },
+  },
+  { _id: false }
+);
 
 // Define the Ride schema
 const RideSchema: Schema = new Schema(
@@ -118,6 +130,20 @@ const RideSchema: Schema = new Schema(
     timestamps: true,
   }
 );
+
+RideSchema.add({ start_location: PointSchema, end_location: PointSchema });
+
+// Keep the GeoJSON points in sync with the lat/lng the rest of the app uses.
+RideSchema.pre('validate', function () {
+  const ride = this as unknown as RideInterface;
+  ride.start_location = toPoint({ lat: ride.start_lat, lng: ride.start_lng });
+  ride.end_location = toPoint({ lat: ride.end_lat, lng: ride.end_lng });
+});
+
+// Search filters by day and status, then by distance from the start point.
+RideSchema.index({ rideDate: 1, status: 1, start_location: '2dsphere' });
+RideSchema.index({ end_location: '2dsphere' });
+RideSchema.index({ riderId: 1, rideDate: 1 });
 
 // Create the Ride model
 const rideModel = mongoose.model<RideInterface>('Rides', RideSchema);

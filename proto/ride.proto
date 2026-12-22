@@ -57,11 +57,11 @@ message PaymentSuccessRequest {
 }
 
 message PublishRideRequest {
-  float start_lat = 1;
-  float start_lng = 2;
+  double start_lat = 1;
+  double start_lng = 2;
   string start_address = 3;
-  float end_lat = 4;
-  float end_lng = 5;
+  double end_lat = 4;
+  double end_lng = 5;
   string end_address = 6;
   string routeName = 7;
   string distance = 8;
@@ -112,21 +112,21 @@ message Passenger {
 }
 
 message SearchRideRequest {
-  float start_lat = 1;
-  float start_lng = 2;
+  double start_lat = 1;
+  double start_lng = 2;
   string start_address = 3;
-  float end_lat = 4;
-  float end_lng = 5;
+  double end_lat = 4;
+  double end_lng = 5;
   string end_address = 6;
   string date = 7;
 }
 
 message GetSearchResponse {
-  float start_lat = 1;
-  float start_lng = 2;
+  double start_lat = 1;
+  double start_lng = 2;
   string start_address = 3;
-  float end_lat = 4;
-  float end_lng = 5;
+  double end_lat = 4;
+  double end_lng = 5;
   string end_address = 6;
   string routeName = 7;
   string distance = 8;
@@ -140,8 +140,8 @@ message GetSearchResponse {
   string status = 16;
   string riderId = 17;
   repeated Passenger passengers = 18;
-  float startDistance = 19;
-  float endDistance = 20;
+  double startDistance = 19;
+  double endDistance = 20;
   string _id = 21;
 }
 
