@@ -8,7 +8,7 @@ import WalletRepository from '../src/repositories/walletRepo';
 import { SEARCH_RADIUS_KM, utcDayRange } from '../src/utilities/geo';
 
 const KOCHI = { lat: 9.9312, lng: 76.2673 };
-const ALUVA = { lat: 10.1004, lng: 76.3570 }; // ~21 km from Kochi
+const ALUVA = { lat: 10.1004, lng: 76.357 }; // ~21 km from Kochi
 const THRISSUR = { lat: 10.5276, lng: 76.2144 };
 const KOZHIKODE = { lat: 11.2588, lng: 75.7804 }; // ~85 km past Thrissur
 const DAY = '2030-05-10';
@@ -17,21 +17,42 @@ const rides = new RideRepository();
 const wallets = new WalletRepository();
 
 function makeRide(overrides: Record<string, unknown> = {}) {
-  const { from = KOCHI, to = THRISSUR, ...rest } = overrides as {
+  const {
+    from = KOCHI,
+    to = THRISSUR,
+    ...rest
+  } = overrides as {
     from?: typeof KOCHI;
     to?: typeof KOCHI;
   } & Record<string, unknown>;
   return rideModel.create({
-    start_lat: from.lat, start_lng: from.lng, start_address: 'Start',
-    end_lat: to.lat, end_lng: to.lng, end_address: 'End',
-    routeName: 'NH544', distance: '70 km', duration: '2 hours 0 mins',
-    numSeats: 3, rideDate: new Date(`${DAY}T09:00:00.000Z`), rideTime: '09:00 AM',
-    pricePerSeat: 300, car: 'Swift', status: 'available', riderId: 'driver-1', passengers: [],
+    start_lat: from.lat,
+    start_lng: from.lng,
+    start_address: 'Start',
+    end_lat: to.lat,
+    end_lng: to.lng,
+    end_address: 'End',
+    routeName: 'NH544',
+    distance: '70 km',
+    duration: '2 hours 0 mins',
+    numSeats: 3,
+    rideDate: new Date(`${DAY}T09:00:00.000Z`),
+    rideTime: '09:00 AM',
+    pricePerSeat: 300,
+    car: 'Swift',
+    status: 'available',
+    riderId: 'driver-1',
+    passengers: [],
     ...rest,
   });
 }
 
-const passenger = (n: number) => ({ id: `p${n}`, name: `P${n}`, phoneNumber: 9876543210, image: 'img' });
+const passenger = (n: number) => ({
+  id: `p${n}`,
+  name: `P${n}`,
+  phoneNumber: 9876543210,
+  image: 'img',
+});
 
 beforeAll(async () => {
   await connectDB();
@@ -55,7 +76,10 @@ describe('findNearby (geo search)', () => {
 
   it('derives GeoJSON points from lat/lng on save', async () => {
     const ride = await makeRide();
-    expect(ride.get('start_location')).toMatchObject({ type: 'Point', coordinates: [KOCHI.lng, KOCHI.lat] });
+    expect(ride.get('start_location')).toMatchObject({
+      type: 'Point',
+      coordinates: [KOCHI.lng, KOCHI.lat],
+    });
   });
 
   it('matches rides whose both ends are within the radius', async () => {
@@ -79,7 +103,10 @@ describe('findNearby (geo search)', () => {
 
   it('backfills points on rides saved before geo search existed', async () => {
     const legacy = await makeRide();
-    await rideModel.collection.updateOne({ _id: legacy._id as mongoose.Types.ObjectId }, { $unset: { start_location: '', end_location: '' } });
+    await rideModel.collection.updateOne(
+      { _id: legacy._id as mongoose.Types.ObjectId },
+      { $unset: { start_location: '', end_location: '' } },
+    );
 
     expect(await rides.backfillLocations()).toBe(1);
     expect(await rides.backfillLocations()).toBe(0); // idempotent
@@ -91,7 +118,9 @@ describe('bookSeat', () => {
   it('gives the last seat to exactly one of many concurrent passengers', async () => {
     const ride = await makeRide({ numSeats: 1 });
     const results = await Promise.all(
-      Array.from({ length: 10 }, (_, i) => rides.bookSeat(String(ride._id), passenger(i), `pay_${i}`)),
+      Array.from({ length: 10 }, (_, i) =>
+        rides.bookSeat(String(ride._id), passenger(i), `pay_${i}`),
+      ),
     );
     const after = await rideModel.findById(ride._id).lean();
 
@@ -115,9 +144,9 @@ describe('bookSeat', () => {
   });
 
   it('throws for an unknown ride', async () => {
-    await expect(rides.bookSeat(new mongoose.Types.ObjectId().toString(), passenger(1), 'p')).rejects.toThrow(
-      'Ride not found',
-    );
+    await expect(
+      rides.bookSeat(new mongoose.Types.ObjectId().toString(), passenger(1), 'p'),
+    ).rejects.toThrow('Ride not found');
   });
 });
 
@@ -128,13 +157,23 @@ describe('cancelByRider', () => {
     expect(await rides.cancelByRider(id, 'someone-else')).toBe('forbidden');
     expect(await rides.cancelByRider(id, 'driver-1')).toBe('cancelled');
     expect(await rides.cancelByRider(id, 'driver-1')).toBe('already_cancelled');
-    expect(await rides.cancelByRider(new mongoose.Types.ObjectId().toString(), 'driver-1')).toBe('not_found');
+    expect(await rides.cancelByRider(new mongoose.Types.ObjectId().toString(), 'driver-1')).toBe(
+      'not_found',
+    );
   });
 });
 
 describe('wallet ledger', () => {
   const credit = (paymentId: string, amount = 300) =>
-    wallets.addTransaction('driver-1', 'Driver', 'credit', amount, 'Seat booked', 'ride-1', paymentId);
+    wallets.addTransaction(
+      'driver-1',
+      'Driver',
+      'credit',
+      amount,
+      'Seat booked',
+      'ride-1',
+      paymentId,
+    );
 
   it('creates the wallet on first credit and accumulates the balance', async () => {
     expect(await credit('pay_1')).toBe('recorded');

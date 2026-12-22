@@ -6,7 +6,7 @@ interface WalletTransaction {
   type: 'credit' | 'debit'; // Whether the transaction is a credit or debit
   amount: number; // Transaction amount
   date: Date;
-  payoutDate: Date; 
+  payoutDate: Date;
   userId: string; // ID of the user involved in the transaction
   userName: string; // Name of the user involved in the transaction
   rideId: string;
@@ -64,9 +64,8 @@ const WalletSchema: Schema = new Schema(
   },
   {
     timestamps: true,
-  }
+  },
 );
-
 
 // Create the Wallet model
 const walletModel = mongoose.model<WalletInterface>('Wallet', WalletSchema);

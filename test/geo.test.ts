@@ -3,7 +3,10 @@ import { distanceKm, isValidLatLng, toPoint, utcDayRange } from '../src/utilitie
 
 describe('toPoint', () => {
   it('uses GeoJSON [lng, lat] order', () => {
-    expect(toPoint({ lat: 9.93, lng: 76.26 })).toEqual({ type: 'Point', coordinates: [76.26, 9.93] });
+    expect(toPoint({ lat: 9.93, lng: 76.26 })).toEqual({
+      type: 'Point',
+      coordinates: [76.26, 9.93],
+    });
   });
 });
 

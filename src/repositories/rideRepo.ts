@@ -1,12 +1,11 @@
 // src/repositories/rideRepo.ts
 
-import { PublishRideInterface } from "../utilities/interface";
-import rideModel from "../entities/ride";
-import { EARTH_RADIUS_KM, LatLng } from "../utilities/geo";
+import { PublishRideInterface } from '../utilities/interface';
+import rideModel from '../entities/ride';
+import { EARTH_RADIUS_KM, LatLng } from '../utilities/geo';
 import { logger } from '../observability/logger';
 
 export default class RideRepository {
-
   /**
    * Available rides on a given day whose start is within `radiusKm` of `from` and
    * whose end is within `radiusKm` of `to`. Runs entirely in MongoDB on 2dsphere
@@ -16,7 +15,7 @@ export default class RideRepository {
     const radians = radiusKm / EARTH_RADIUS_KM;
     return rideModel
       .find({
-        status: "available",
+        status: 'available',
         numSeats: { $gt: 0 },
         rideDate: { $gte: day.start, $lt: day.end },
         start_location: { $geoWithin: { $centerSphere: [[from.lng, from.lat], radians] } },
@@ -30,8 +29,8 @@ export default class RideRepository {
     const result = await rideModel.updateMany({ start_location: { $exists: false } }, [
       {
         $set: {
-          start_location: { type: "Point", coordinates: ["$start_lng", "$start_lat"] },
-          end_location: { type: "Point", coordinates: ["$end_lng", "$end_lat"] },
+          start_location: { type: 'Point', coordinates: ['$start_lng', '$start_lat'] },
+          end_location: { type: 'Point', coordinates: ['$end_lng', '$end_lat'] },
         },
       },
     ]);
@@ -43,11 +42,11 @@ export default class RideRepository {
       return await rideModel.find({
         riderId,
         rideDate,
-        status: "available" 
+        status: 'available',
       });
     } catch (error) {
-      logger.error("Error finding active ride:", error);
-      throw new Error("Error finding active ride", { cause: error });
+      logger.error('Error finding active ride:', error);
+      throw new Error('Error finding active ride', { cause: error });
     }
   }
 
@@ -56,10 +55,10 @@ export default class RideRepository {
     try {
       const newRide = new rideModel(rideData);
       await newRide.save();
-      return { message: "RideCreated", rideId: newRide._id };
+      return { message: 'RideCreated', rideId: newRide._id };
     } catch (error) {
-      logger.error("Error saving ride:", error);
-      return { message: "ErrorSavingRide", error };
+      logger.error('Error saving ride:', error);
+      return { message: 'ErrorSavingRide', error };
     }
   }
 
@@ -68,14 +67,14 @@ export default class RideRepository {
     try {
       return await rideModel.findById(rideId);
     } catch (error) {
-      logger.error("Error finding ride by ID:", error);
-      throw new Error("Error finding ride by ID", { cause: error });
+      logger.error('Error finding ride by ID:', error);
+      throw new Error('Error finding ride by ID', { cause: error });
     }
   }
 
   findById = async (id: string) => {
     try {
-      const ride = await rideModel.findById(id)
+      const ride = await rideModel.findById(id);
       return ride;
     } catch (error) {
       logger.error('Error finding ride: ', (error as Error).message);
@@ -89,12 +88,12 @@ export default class RideRepository {
    */
   cancelByRider = async (
     id: string,
-    requesterId: string
+    requesterId: string,
   ): Promise<'cancelled' | 'not_found' | 'forbidden' | 'already_cancelled'> => {
     const updated = await rideModel.findOneAndUpdate(
       { _id: id, riderId: requesterId, status: { $ne: 'cancelled' } },
       { $set: { status: 'cancelled' } },
-      { new: true }
+      { new: true },
     );
     if (updated) return 'cancelled';
 
@@ -103,8 +102,6 @@ export default class RideRepository {
     if (ride.riderId !== requesterId) return 'forbidden';
     return 'already_cancelled';
   };
-  
-  
 
   /**
    * Books one seat in a single atomic update: the seat check, the decrement and the
@@ -114,7 +111,7 @@ export default class RideRepository {
   bookSeat = async (
     id: string,
     passenger: { id: string; name: string; phoneNumber: number; image: string },
-    paymentId: string
+    paymentId: string,
   ): Promise<'success' | 'duplicate' | 'failed'> => {
     const updated = await rideModel.findOneAndUpdate(
       {
@@ -127,7 +124,7 @@ export default class RideRepository {
         $push: { passengers: { ...passenger, paymentId } },
         $inc: { numSeats: -1 },
       },
-      { new: true }
+      { new: true },
     );
     if (updated) return 'success';
 
@@ -136,17 +133,16 @@ export default class RideRepository {
     if (ride.passengers.some((p) => p.paymentId === paymentId)) return 'duplicate';
     return 'failed'; // full or no longer available
   };
-  
 
   findAll = async () => {
     try {
-      const rides = await rideModel.find()
+      const rides = await rideModel.find();
       return rides;
     } catch (error) {
       logger.error('Error finding Rides: ', (error as Error).message);
       throw new Error('Rides search failed', { cause: error });
     }
-  }; 
+  };
 
   // Add other methods as needed (e.g., updateRide, deleteRide, etc.)
 }

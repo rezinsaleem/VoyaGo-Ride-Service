@@ -21,7 +21,8 @@ export function instrument<T extends Record<string, Handler>>(handlers: T): T {
       return requestContext.run({ requestId }, () =>
         handler(call, (error, response) => {
           const durationMs = Math.round((performance.now() - started) * 10) / 10;
-          if (error) logger.warn({ rpc, code: error.code, durationMs }, `${rpc} failed: ${error.message}`);
+          if (error)
+            logger.warn({ rpc, code: error.code, durationMs }, `${rpc} failed: ${error.message}`);
           else logger.info({ rpc, durationMs }, `${rpc} ok`);
           callback(error, response);
         }),

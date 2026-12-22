@@ -22,9 +22,8 @@ export interface PublishRideInterface {
 interface Passenger {
   id: number;
   name: string;
-  phoneNumber: number,
+  phoneNumber: number;
 }
-
 
 export interface RideRequest {
   start_lat: number;

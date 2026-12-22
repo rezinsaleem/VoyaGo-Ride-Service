@@ -29,7 +29,7 @@ interface RideInterface extends Document {
   additionalInfo?: string;
   status: string;
   riderId: string;
-  passengers: Passenger[];  // Define passengers as an array of Passenger objects
+  passengers: Passenger[]; // Define passengers as an array of Passenger objects
   // Derived from the lat/lng fields; used by the geo search.
   start_location?: GeoPoint;
   end_location?: GeoPoint;
@@ -40,7 +40,7 @@ const PointSchema = new Schema(
     type: { type: String, enum: ['Point'], required: true },
     coordinates: { type: [Number], required: true },
   },
-  { _id: false }
+  { _id: false },
 );
 
 // Define the Ride schema
@@ -114,21 +114,23 @@ const RideSchema: Schema = new Schema(
       required: true,
     },
     passengers: {
-      type: [{
-        id: { type: String, required: true },
-        name: { type: String, required: true },
-        phoneNumber: { type: Number, required: true },
-        image : {type: String, required: true},
-        // Razorpay payment that paid for this seat; makes booking idempotent.
-        paymentId: { type: String },
-      }],
+      type: [
+        {
+          id: { type: String, required: true },
+          name: { type: String, required: true },
+          phoneNumber: { type: Number, required: true },
+          image: { type: String, required: true },
+          // Razorpay payment that paid for this seat; makes booking idempotent.
+          paymentId: { type: String },
+        },
+      ],
       required: true,
       default: [],
     },
   },
   {
     timestamps: true,
-  }
+  },
 );
 
 RideSchema.add({ start_location: PointSchema, end_location: PointSchema });

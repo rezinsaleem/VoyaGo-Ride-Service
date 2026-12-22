@@ -1,23 +1,29 @@
-import RideRepository from "../repositories/rideRepo";
-import { PublishRideInterface } from "../utilities/interface";
-import { SEARCH_RADIUS_KM, distanceKm, isValidLatLng, utcDayRange } from "../utilities/geo";
-import { sendMail } from "../services/sendMail";
-import WalletRepository from "../repositories/walletRepo";
-import Razorpay from "razorpay";
-import { requireEnv } from "../config/env";
+import RideRepository from '../repositories/rideRepo';
+import { PublishRideInterface } from '../utilities/interface';
+import { SEARCH_RADIUS_KM, distanceKm, isValidLatLng, utcDayRange } from '../utilities/geo';
+import { sendMail } from '../services/sendMail';
+import WalletRepository from '../repositories/walletRepo';
+import Razorpay from 'razorpay';
+import { requireEnv } from '../config/env';
 import { logger } from '../observability/logger';
 
 /** Emails are best-effort: a mail failure must never fail (or crash) a booking. */
 const notify = (to: string, subject: string, text: string) =>
   sendMail(to, subject, text).catch((err: Error) =>
-    logger.error(`Failed to send "${subject}" email:`, err.message)
+    logger.error(`Failed to send "${subject}" email:`, err.message),
   );
 
-function validateRide(numSeats: number, pricePerSeat: number, riderId: string, rideDate: string): string | null {
-  if (!riderId) return "riderId is required";
-  if (!Number.isInteger(numSeats) || numSeats < 1 || numSeats > 8) return "numSeats must be between 1 and 8";
-  if (!(pricePerSeat > 0)) return "pricePerSeat must be greater than 0";
-  if (!rideDate || Number.isNaN(Date.parse(rideDate))) return "rideDate is invalid";
+function validateRide(
+  numSeats: number,
+  pricePerSeat: number,
+  riderId: string,
+  rideDate: string,
+): string | null {
+  if (!riderId) return 'riderId is required';
+  if (!Number.isInteger(numSeats) || numSeats < 1 || numSeats > 8)
+    return 'numSeats must be between 1 and 8';
+  if (!(pricePerSeat > 0)) return 'pricePerSeat must be greater than 0';
+  if (!rideDate || Number.isNaN(Date.parse(rideDate))) return 'rideDate is invalid';
   return null;
 }
 
@@ -42,30 +48,24 @@ export default class PublishRideUseCase {
     car: string,
     additionalInfo: string,
     status: string,
-    riderId: string
+    riderId: string,
   ) => {
     try {
       const invalid = validateRide(numSeats, pricePerSeat, riderId, rideDate);
       if (invalid) return { message: invalid };
 
-      const date = rideDate.split("T")[0];
+      const date = rideDate.split('T')[0];
       const dateToCheck = `${date}T00:00:00.000+00:00`;
       // Find existing rides for the same date
-      const existingRides = await rideRepository.findActiveRide(
-        riderId,
-        dateToCheck
-      );
+      const existingRides = await rideRepository.findActiveRide(riderId, dateToCheck);
       if (existingRides.length > 0) {
         // Parse proposed start time
         const proposedStartTime = new Date(rideDate);
-        const [proposedHours, proposedMinutes, proposedPeriod] =
-          rideTime.split(/[: ]/);
+        const [proposedHours, proposedMinutes, proposedPeriod] = rideTime.split(/[: ]/);
         proposedStartTime.setHours(
           parseInt(proposedHours) +
-            (proposedPeriod === "PM" && parseInt(proposedHours) !== 12
-              ? 12
-              : 0),
-          parseInt(proposedMinutes)
+            (proposedPeriod === 'PM' && parseInt(proposedHours) !== 12 ? 12 : 0),
+          parseInt(proposedMinutes),
         );
 
         for (const ride of existingRides) {
@@ -76,22 +76,17 @@ export default class PublishRideUseCase {
           } = ride;
 
           const existingRideStartTime = new Date(existingRideDate);
-          const [startHours, startMinutes, startPeriod] =
-            existingRideTime.split(/[: ]/);
+          const [startHours, startMinutes, startPeriod] = existingRideTime.split(/[: ]/);
           existingRideStartTime.setHours(
-            parseInt(startHours) +
-              (startPeriod === "PM" && parseInt(startHours) !== 12 ? 12 : 0),
-            parseInt(startMinutes)
+            parseInt(startHours) + (startPeriod === 'PM' && parseInt(startHours) !== 12 ? 12 : 0),
+            parseInt(startMinutes),
           );
 
-          const durationParts = existingDuration.split(" ");
+          const durationParts = existingDuration.split(' ');
           const durationInMinutes =
-            parseInt(durationParts[0]) * 60 +
-            (durationParts[2] ? parseInt(durationParts[2]) : 0);
+            parseInt(durationParts[0]) * 60 + (durationParts[2] ? parseInt(durationParts[2]) : 0);
           const existingRideEndTime = new Date(existingRideStartTime);
-          existingRideEndTime.setMinutes(
-            existingRideEndTime.getMinutes() + durationInMinutes
-          );
+          existingRideEndTime.setMinutes(existingRideEndTime.getMinutes() + durationInMinutes);
 
           const nextRideAllowedTime = new Date(existingRideEndTime);
           nextRideAllowedTime.setHours(nextRideAllowedTime.getHours() + 2);
@@ -104,7 +99,7 @@ export default class PublishRideUseCase {
         }
       }
 
-      const datePart = rideDate.split("T")[0];
+      const datePart = rideDate.split('T')[0];
       const newRideData: PublishRideInterface = {
         start_lat,
         start_lng,
@@ -129,14 +124,14 @@ export default class PublishRideUseCase {
       // Save the ride
       const response = await rideRepository.saveRide(newRideData);
 
-      if (response.message === "RideCreated") {
-        return { message: "Success", rideId: response.rideId };
+      if (response.message === 'RideCreated') {
+        return { message: 'Success', rideId: response.rideId };
       } else {
-        logger.error("Error creating ride:", response);
-        return { message: "RideNotCreated" };
+        logger.error('Error creating ride:', response);
+        return { message: 'RideNotCreated' };
       }
     } catch (error) {
-      logger.error("Error in publishRide:", error);
+      logger.error('Error in publishRide:', error);
       return { message: (error as Error).message };
     }
   };
@@ -164,7 +159,7 @@ export default class PublishRideUseCase {
         };
         return { ...response };
       } else {
-        return { message: "No Ride Found" };
+        return { message: 'No Ride Found' };
       }
     } catch (error) {
       return { message: (error as Error).message };
@@ -178,14 +173,14 @@ export default class PublishRideUseCase {
     end_lat: number,
     end_lng: number,
     _end_address: string,
-    date: string
+    date: string,
   ) => {
     try {
       const from = { lat: start_lat, lng: start_lng };
       const to = { lat: end_lat, lng: end_lng };
       const day = utcDayRange(date);
       if (!isValidLatLng(from) || !isValidLatLng(to) || !day) {
-        return { message: "Invalid search: start, destination and date are required" };
+        return { message: 'Invalid search: start, destination and date are required' };
       }
 
       const rides = await rideRepository.findNearby(from, to, day, SEARCH_RADIUS_KM);
@@ -202,7 +197,7 @@ export default class PublishRideUseCase {
 
       return { rides: ranked };
     } catch (error) {
-      logger.error("Error in Searching Ride:", error);
+      logger.error('Error in Searching Ride:', error);
       return { message: (error as Error).message };
     }
   };
@@ -211,16 +206,16 @@ export default class PublishRideUseCase {
     id: string,
     amount: number,
     paymentType: string,
-    paymentId : string,
-    passengerName : string,
-    passengerId : string,
-    passengerPhone : number,
-    passengerImage : string,
-    passengerEmail : string,
-    riderId : string,
-    riderName : string,
-    riderEmail : string,
-    riderPhone : number,
+    paymentId: string,
+    passengerName: string,
+    passengerId: string,
+    passengerPhone: number,
+    passengerImage: string,
+    passengerEmail: string,
+    riderId: string,
+    riderName: string,
+    riderEmail: string,
+    riderPhone: number,
   ) => {
     try {
       const amountInRupees = amount / 100;
@@ -230,22 +225,27 @@ export default class PublishRideUseCase {
       // Atomic, idempotent seat booking (see RideRepository.bookSeat)
       const booking = await rideRepository.bookSeat(
         id,
-        { id: passengerId, name: passengerName, phoneNumber: passengerPhone, image: passengerImage },
+        {
+          id: passengerId,
+          name: passengerName,
+          phoneNumber: passengerPhone,
+          image: passengerImage,
+        },
         paymentId,
       );
 
-      if (booking === "failed") {
+      if (booking === 'failed') {
         // Paid, but the ride filled up (or was cancelled) in the meantime: refund in full.
         try {
           const razorpay = new Razorpay({
-            key_id: requireEnv("RAZORPAY_KEY_ID", "Payments"),
-            key_secret: requireEnv("RAZORPAY_KEY_SECRET", "Payments"),
+            key_id: requireEnv('RAZORPAY_KEY_ID', 'Payments'),
+            key_secret: requireEnv('RAZORPAY_KEY_SECRET', 'Payments'),
           });
           await razorpay.payments.refund(paymentId, { amount });
-          return { message: "Seats full, amount refunded successfully!" };
+          return { message: 'Seats full, amount refunded successfully!' };
         } catch (refundError) {
-          logger.error("Refund failed:", (refundError as Error).message);
-          return { message: "Refund failed. Please contact support." };
+          logger.error('Refund failed:', (refundError as Error).message);
+          return { message: 'Refund failed. Please contact support.' };
         }
       }
 
@@ -253,19 +253,40 @@ export default class PublishRideUseCase {
       // idempotent per payment, so a retry after a partial failure completes the
       // ledger instead of skipping it or writing it twice.
       await Promise.all([
-        walletRepository.addTransaction(passengerId, passengerName, "debit", amountInRupees,
-          `Payment for ride with Rider ${riderName}`, id, paymentId),
-        walletRepository.addTransaction(riderId, riderName, "credit", amountRider,
-          `Earnings from ride booking by Passenger ${passengerName}`, id, paymentId),
-        walletRepository.addTransaction("admin", "VoyaGo Admin", "credit", amountVoyaGo,
-          `Platform fee from ride booking by Passenger ${passengerName}`, id, paymentId),
+        walletRepository.addTransaction(
+          passengerId,
+          passengerName,
+          'debit',
+          amountInRupees,
+          `Payment for ride with Rider ${riderName}`,
+          id,
+          paymentId,
+        ),
+        walletRepository.addTransaction(
+          riderId,
+          riderName,
+          'credit',
+          amountRider,
+          `Earnings from ride booking by Passenger ${passengerName}`,
+          id,
+          paymentId,
+        ),
+        walletRepository.addTransaction(
+          'admin',
+          'VoyaGo Admin',
+          'credit',
+          amountVoyaGo,
+          `Platform fee from ride booking by Passenger ${passengerName}`,
+          id,
+          paymentId,
+        ),
       ]);
 
-      if (booking === "success") {
+      if (booking === 'success') {
         // Emails only for the first confirmation, never for a replay.
         notify(
           passengerEmail,
-          "Ride Booking Confirmation",
+          'Ride Booking Confirmation',
           `Hello ${passengerName},\n\n` +
             `Your ride booking has been successfully confirmed!\n\n` +
             `Ride Details:\n` +
@@ -278,7 +299,7 @@ export default class PublishRideUseCase {
         );
         notify(
           riderEmail,
-          "New Ride Booking",
+          'New Ride Booking',
           `Hello ${riderName},\n\n` +
             `A new booking has been made for your ride!\n\n` +
             `Passenger Details:\n` +
@@ -292,9 +313,9 @@ export default class PublishRideUseCase {
         );
       }
 
-      return { message: "success" };
+      return { message: 'success' };
     } catch (error) {
-      logger.error("Error in paymentSuccess:", error);
+      logger.error('Error in paymentSuccess:', error);
       return { message: (error as Error).message };
     }
   };
@@ -328,6 +349,4 @@ export default class PublishRideUseCase {
       return { message: `Error: ${(error as Error).message}` };
     }
   };
-  
-
-} 
+}

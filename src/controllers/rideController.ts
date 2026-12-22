@@ -1,5 +1,5 @@
-import RideUseCase from "../useCases/rideUseCase";
-import { RideRequest, RideSearchRequest } from "../utilities/interface";
+import RideUseCase from '../useCases/rideUseCase';
+import { RideRequest, RideSearchRequest } from '../utilities/interface';
 import { logger } from '../observability/logger';
 
 const rideUseCase = new RideUseCase();
@@ -7,7 +7,7 @@ const rideUseCase = new RideUseCase();
 export default class RideController {
   publishRide = async (
     call: { request: RideRequest },
-    callback: (error: any, response: any) => void
+    callback: (error: any, response: any) => void,
   ) => {
     const {
       start_lat,
@@ -47,12 +47,12 @@ export default class RideController {
         car,
         additionalInfo,
         status,
-        riderId
+        riderId,
       );
 
       callback(null, response);
     } catch (error) {
-      logger.error("Error while publishing ride:", error);
+      logger.error('Error while publishing ride:', error);
 
       callback(null, { error: (error as Error).message });
     }
@@ -64,31 +64,24 @@ export default class RideController {
         id: string;
       };
     },
-    callback: (error: any, response: any) => void
+    callback: (error: any, response: any) => void,
   ) => {
     try {
       const { id } = call.request;
       const user = await rideUseCase.getRide(id);
       callback(null, user);
     } catch (error) {
-      logger.error("Error fetching Ride:", error);
+      logger.error('Error fetching Ride:', error);
       callback(null, { error: (error as Error).message });
     }
   };
 
   searchRides = async (
     call: { request: RideSearchRequest },
-    callback: (error: any, response: any) => void
+    callback: (error: any, response: any) => void,
   ) => {
-    const {
-      start_lat,
-      start_lng,
-      start_address,
-      end_lat,
-      end_lng,
-      end_address,
-      date,
-    } = call.request;
+    const { start_lat, start_lng, start_address, end_lat, end_lng, end_address, date } =
+      call.request;
 
     try {
       const response = await rideUseCase.searchRides(
@@ -102,7 +95,7 @@ export default class RideController {
       );
       callback(null, response);
     } catch (error) {
-      logger.error("Error while Searching ride:", error);
+      logger.error('Error while Searching ride:', error);
 
       callback(null, { error: (error as Error).message });
     }
@@ -114,23 +107,51 @@ export default class RideController {
         id: string;
         amount: number;
         paymentType: string;
-        paymentId : string;
-        passengerName : string;
-        passengerId : string;
-        passengerPhone : number;
-        passengerImage : string;
-        passengerEmail : string;
-        riderId : string;
-        riderName : string;
-        riderEmail : string;
-        riderPhone : number;
+        paymentId: string;
+        passengerName: string;
+        passengerId: string;
+        passengerPhone: number;
+        passengerImage: string;
+        passengerEmail: string;
+        riderId: string;
+        riderName: string;
+        riderEmail: string;
+        riderPhone: number;
       };
     },
-    callback: (error: any, response: any) => void
+    callback: (error: any, response: any) => void,
   ) => {
     try {
-      const {id, amount, paymentType ,paymentId, passengerName, passengerId ,passengerImage ,passengerPhone, passengerEmail,riderId,riderName,riderEmail, riderPhone} = call.request
-      const response = await rideUseCase.paymentSuccess(id,amount,paymentType,paymentId, passengerName, passengerId ,passengerPhone,passengerImage , passengerEmail, riderId, riderName, riderEmail, riderPhone);
+      const {
+        id,
+        amount,
+        paymentType,
+        paymentId,
+        passengerName,
+        passengerId,
+        passengerImage,
+        passengerPhone,
+        passengerEmail,
+        riderId,
+        riderName,
+        riderEmail,
+        riderPhone,
+      } = call.request;
+      const response = await rideUseCase.paymentSuccess(
+        id,
+        amount,
+        paymentType,
+        paymentId,
+        passengerName,
+        passengerId,
+        passengerPhone,
+        passengerImage,
+        passengerEmail,
+        riderId,
+        riderName,
+        riderEmail,
+        riderPhone,
+      );
       callback(null, response);
     } catch (error) {
       logger.error('Error while Booking:', error);
@@ -138,10 +159,7 @@ export default class RideController {
     }
   };
 
-  getRides = async (
-    call: any,
-    callback: (error: any, response: any) => void
-  ) => {
+  getRides = async (call: any, callback: (error: any, response: any) => void) => {
     try {
       const rides = await rideUseCase.getRides();
       callback(null, rides);
@@ -151,14 +169,14 @@ export default class RideController {
     }
   };
 
-  cancelRide  = async (
+  cancelRide = async (
     call: {
       request: {
         id: string;
         requesterId: string;
       };
     },
-    callback: (error: any, response: any) => void
+    callback: (error: any, response: any) => void,
   ) => {
     try {
       const { id, requesterId } = call.request;
@@ -169,5 +187,4 @@ export default class RideController {
       callback(null, { error: (error as Error).message });
     }
   };
-
 }

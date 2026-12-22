@@ -15,10 +15,26 @@ export const pinoLogger = pino({
   // Never write credentials to logs, wherever they appear in a logged object.
   redact: {
     paths: [
-      'password', '*.password', 'newPassword', '*.newPassword', 'currentPassword', '*.currentPassword',
-      'token', '*.token', 'refreshToken', '*.refreshToken', 'resetToken', '*.resetToken',
-      'otp', '*.otp', 'signature', '*.signature', 'credential', '*.credential',
-      'req.headers.authorization', 'req.headers.cookie',
+      'password',
+      '*.password',
+      'newPassword',
+      '*.newPassword',
+      'currentPassword',
+      '*.currentPassword',
+      'token',
+      '*.token',
+      'refreshToken',
+      '*.refreshToken',
+      'resetToken',
+      '*.resetToken',
+      'otp',
+      '*.otp',
+      'signature',
+      '*.signature',
+      'credential',
+      '*.credential',
+      'req.headers.authorization',
+      'req.headers.cookie',
     ],
     censor: '[redacted]',
   },
@@ -41,7 +57,12 @@ export const pinoLogger = pino({
     },
   },
   ...(env.NODE_ENV === 'development' && process.stdout.isTTY
-    ? { transport: { target: 'pino-pretty', options: { translateTime: 'HH:MM:ss.l', ignore: 'pid,hostname' } } }
+    ? {
+        transport: {
+          target: 'pino-pretty',
+          options: { translateTime: 'HH:MM:ss.l', ignore: 'pid,hostname' },
+        },
+      }
     : {}),
 });
 

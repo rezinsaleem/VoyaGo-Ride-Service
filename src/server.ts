@@ -31,14 +31,17 @@ if (!serviceDef) {
 
 const server = new grpc.Server();
 
-server.addService(serviceDef, instrument({
-  PublishRide: rideController.publishRide,
-  GetRide: rideController.getRide,
-  SearchRides: rideController.searchRides,
-  PaymentSuccess: rideController.paymentSuccess,
-  GetRides: rideController.getRides,
-  CancelRide: rideController.cancelRide,
-}));
+server.addService(
+  serviceDef,
+  instrument({
+    PublishRide: rideController.publishRide,
+    GetRide: rideController.getRide,
+    SearchRides: rideController.searchRides,
+    PaymentSuccess: rideController.paymentSuccess,
+    GetRides: rideController.getRides,
+    CancelRide: rideController.cancelRide,
+  }),
+);
 
 async function start(): Promise<void> {
   await connectDB();

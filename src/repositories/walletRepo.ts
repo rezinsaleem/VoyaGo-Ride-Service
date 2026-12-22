@@ -1,4 +1,4 @@
-import walletModel from "../entities/wallet";
+import walletModel from '../entities/wallet';
 import { logger } from '../observability/logger';
 
 export default class WalletRepository {
@@ -10,34 +10,44 @@ export default class WalletRepository {
   addTransaction = async (
     userId: string,
     userName: string,
-    type: "credit" | "debit",
+    type: 'credit' | 'debit',
     amount: number,
     description: string,
     rideId: string,
-    paymentId: string
-  ): Promise<"recorded" | "already_recorded"> => {
+    paymentId: string,
+  ): Promise<'recorded' | 'already_recorded'> => {
     const now = new Date();
     const payoutDate = new Date(now);
     payoutDate.setDate(now.getDate() + 10); // payout 10 days after the booking
 
-    const transaction = { description, type, amount, date: now, payoutDate, userId, userName, rideId, paymentId };
+    const transaction = {
+      description,
+      type,
+      amount,
+      date: now,
+      payoutDate,
+      userId,
+      userName,
+      rideId,
+      paymentId,
+    };
 
     try {
       const updated = await walletModel.findOneAndUpdate(
-        { userId, "transactions.paymentId": { $ne: paymentId } },
+        { userId, 'transactions.paymentId': { $ne: paymentId } },
         {
-          $inc: { balance: type === "credit" ? amount : -amount },
+          $inc: { balance: type === 'credit' ? amount : -amount },
           $push: { transactions: transaction },
         },
-        { new: true, upsert: true } // creates the wallet on first use
+        { new: true, upsert: true }, // creates the wallet on first use
       );
-      return updated ? "recorded" : "already_recorded";
+      return updated ? 'recorded' : 'already_recorded';
     } catch (error) {
       // The wallet exists and already has this payment, so the filter didn't match and
       // the upsert collided with the unique userId: the entry is already there.
-      if ((error as { code?: number }).code === 11000) return "already_recorded";
-      logger.error("Error adding transaction:", (error as Error).message);
-      throw new Error("Error adding transaction to wallet.", { cause: error });
+      if ((error as { code?: number }).code === 11000) return 'already_recorded';
+      logger.error('Error adding transaction:', (error as Error).message);
+      throw new Error('Error adding transaction to wallet.', { cause: error });
     }
   };
 }
