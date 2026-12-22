@@ -29,7 +29,6 @@ export default class RideController {
     } = call.request;
 
     try {
-      console.log(call.request);
       const response = await rideUseCase.publishRide(
         start_lat,
         start_lng,
@@ -101,7 +100,6 @@ export default class RideController {
         end_address,
         date,
       );
-     console.log(response,'laaaaaaaaaaaaaaaaaaaaa');
       callback(null, response);
     } catch (error) {
       console.error("Error while Searching ride:", error);
@@ -146,7 +144,6 @@ export default class RideController {
   ) => {
     try {
       const rides = await rideUseCase.getRides();
-      console.log(rides,'laaaaaaaa');
       callback(null, rides);
     } catch (error) {
       console.error('Error fetching Rides:', error);
@@ -158,15 +155,14 @@ export default class RideController {
     call: {
       request: {
         id: string;
+        requesterId: string;
       };
     },
     callback: (error: any, response: any) => void
   ) => {
     try {
-      const { id } = call.request;
-      console.log( id ,'vannn')
-      const response = await rideUseCase.cancelRide(id);
-      console.log(response,'poyii');
+      const { id, requesterId } = call.request;
+      const response = await rideUseCase.cancelRide(id, requesterId);
       callback(null, response);
     } catch (error) {
       console.error('Error fetching Rides:', error);

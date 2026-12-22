@@ -62,77 +62,58 @@ export default class RideRepository {
     }
   };
 
-  findByIdAndUpdate = async (
-    id: string
-  ): Promise<{ message: string }> => {
-    try {
-      const updatedRide = await rideModel.findByIdAndUpdate(
-        id,
-        { $set: { status: 'cancelled' } }, // Update the status to 'cancelled'
-        { new: true, runValidators: true } // Return the updated document and run validations
-      );
-  
-      if (!updatedRide) {
-        console.warn(`Ride with ID ${id} not found.`);
-        return { message: 'Ride not found.' };
-      }
-  
-      console.info(`Ride with ID ${id} updated successfully.`);
-      return { message: 'RideUpdated' };
-    } catch (error) {
-      console.error('Error updating ride:', (error as Error).message);
-      return { message: 'Error updating ride: ' + (error as Error).message };
-    }
+  /**
+   * Cancels a ride only if `requesterId` is its driver. The ownership check and the
+   * update are one atomic query, so there's no window between checking and writing.
+   */
+  cancelByRider = async (
+    id: string,
+    requesterId: string
+  ): Promise<'cancelled' | 'not_found' | 'forbidden' | 'already_cancelled'> => {
+    const updated = await rideModel.findOneAndUpdate(
+      { _id: id, riderId: requesterId, status: { $ne: 'cancelled' } },
+      { $set: { status: 'cancelled' } },
+      { new: true }
+    );
+    if (updated) return 'cancelled';
+
+    const ride = await rideModel.findById(id, { riderId: 1, status: 1 }).lean();
+    if (!ride) return 'not_found';
+    if (ride.riderId !== requesterId) return 'forbidden';
+    return 'already_cancelled';
   };
   
   
 
-  findByIdAndUpdateRide = async (
+  /**
+   * Books one seat in a single atomic update: the seat check, the decrement and the
+   * passenger push happen together, so two passengers paying for the last seat at the
+   * same moment can't both get it. Keyed on paymentId so a retried request is a no-op.
+   */
+  bookSeat = async (
     id: string,
-    passengerImage: string,
-    passengerName: string,
-    passengerPhone: number,
-    passengerId: string
-  ) => {
-    try {
-      // Check seat availability
-      const ride = await rideModel.findById(id);
-      if (!ride) {
-        throw new Error('Ride not found');
-      }
-  
-      if (ride.numSeats <= 0) {
-        console.log('seat is fullll');
-        return 'failed';
-      }
-  
-      // Prepare the passenger object
-      const newPassenger = {
-        id: passengerId,
-        name: passengerName,
-        phoneNumber: passengerPhone,
-        image: passengerImage,
-      };
-  
-      // Perform the update
-      const updatedRide = await rideModel.findByIdAndUpdate(
-        id,
-        {
-          $push: { passengers: newPassenger }, 
-          $inc: { numSeats: -1 },             
-        },
-        { new: true } // Return the updated document
-      );
-  
-      if (!updatedRide) {
-        throw new Error('Failed to update the ride');
-      }
-  
-      return 'success';
-    } catch (error) {
-      console.error('Error Adding Passenger: ', (error as Error).message);
-      throw new Error((error as Error).message || 'Booking failed');
-    }
+    passenger: { id: string; name: string; phoneNumber: number; image: string },
+    paymentId: string
+  ): Promise<'success' | 'duplicate' | 'failed'> => {
+    const updated = await rideModel.findOneAndUpdate(
+      {
+        _id: id,
+        status: 'available',
+        numSeats: { $gt: 0 },
+        'passengers.paymentId': { $ne: paymentId },
+      },
+      {
+        $push: { passengers: { ...passenger, paymentId } },
+        $inc: { numSeats: -1 },
+      },
+      { new: true }
+    );
+    if (updated) return 'success';
+
+    const ride = await rideModel.findById(id, { passengers: 1 }).lean();
+    if (!ride) throw new Error('Ride not found');
+    if (ride.passengers.some((p) => p.paymentId === paymentId)) return 'duplicate';
+    return 'failed'; // full or no longer available
   };
   
 
