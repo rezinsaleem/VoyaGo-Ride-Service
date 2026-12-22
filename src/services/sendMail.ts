@@ -1,24 +1,26 @@
-import nodemailer from 'nodemailer'
+import nodemailer, { Transporter } from 'nodemailer';
+import { env } from '../config/env';
 
-export const sendMail=async(email:string,subject:string,text:string)=>{
-    try {
-        const transaction=nodemailer.createTransport({
-            service:"gmail",
-            auth:{
-                user: process.env.NODEMAILER_USER,
-                pass: process.env.NODEMAILER_PASS,
-            }
-        })
+let transporter: Transporter | undefined;
 
-        const mailOptions={
-            from: process.env.NODEMAILER_USER,
-            to: email,
-            subject: subject,
-            text: text,
-        }
-
-        await transaction.sendMail(mailOptions)
-    } catch (error) {
-        throw new Error((error as Error).message)
-    }
+function getTransporter(): Transporter | undefined {
+  if (!env.SMTP_USER || !env.SMTP_PASS) return undefined;
+  transporter ??= nodemailer.createTransport({
+    service: 'gmail',
+    auth: { user: env.SMTP_USER, pass: env.SMTP_PASS },
+  });
+  return transporter;
 }
+
+export const sendMail = async (email: string, subject: string, text: string): Promise<void> => {
+  const mailer = getTransporter();
+  if (!mailer) {
+    if (env.NODE_ENV === 'production') {
+      throw new Error('Email is not configured: set SMTP_USER and SMTP_PASS');
+    }
+    // Local development without SMTP: print the mail instead of sending it.
+    console.log(`[mail:dev] to=${email} subject="${subject}"\n${text}`);
+    return;
+  }
+  await mailer.sendMail({ from: env.SMTP_USER, to: email, subject, text });
+};

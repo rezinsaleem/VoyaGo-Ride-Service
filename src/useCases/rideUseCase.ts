@@ -4,6 +4,7 @@ import getDistance from "../services/getDistance";
 import { sendMail } from "../services/sendMail";
 import WalletRepository from "../repositories/walletRepo";
 import Razorpay from "razorpay";
+import { requireEnv } from "../config/env";
 
 const rideRepository = new RideRepository();
 const walletRepository = new WalletRepository();
@@ -292,8 +293,8 @@ export default class PublishRideUseCase {
       } else if (booking === "failed") {
         // Handle refund for failed booking
         const razorpay = new Razorpay({
-          key_id: process.env.RAZORPAY_KEY_ID || "rzp_test_3TxK9TdVgtd1BD",
-          key_secret: process.env.RAZORPAY_KEY_SECRET,
+          key_id: requireEnv("RAZORPAY_KEY_ID", "Payments"),
+          key_secret: requireEnv("RAZORPAY_KEY_SECRET", "Payments"),
         });
   
         try {

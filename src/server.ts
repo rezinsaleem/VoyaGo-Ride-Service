@@ -1,16 +1,15 @@
 import path from 'path';
 import * as grpc from '@grpc/grpc-js';
 import * as protoLoader from '@grpc/proto-loader';
-import 'dotenv/config';
-import connectDB from './Config/mongo';
+import { env } from './config/env';
 import RideController from './controllers/rideController';
 
-const rideController = new RideController()
+const rideController = new RideController();
+import { connectDB, disconnectDB } from './config/mongo';
 
+// proto/ sits at the repo root, one level above both src/ and dist/.
+const PROTO_PATH = path.resolve(__dirname, '../proto/ride.proto');
 
-connectDB()
-
-const PROTO_PATH = path.resolve(__dirname, './proto/ride.proto');
 const packageDef = protoLoader.loadSync(PROTO_PATH, {
   keepCase: true,
   longs: String,
@@ -19,41 +18,53 @@ const packageDef = protoLoader.loadSync(PROTO_PATH, {
   oneofs: true,
 });
 
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
 const grpcObject = grpc.loadPackageDefinition(packageDef) as any;
-if (
-  !grpcObject.ride ||
-  !grpcObject.ride.Ride ||
-  !grpcObject.ride.Ride.service
-) {
-  console.error('Failed to load the Ride service from the proto file.');
+const serviceDef = grpcObject.ride?.Ride?.service;
+if (!serviceDef) {
+  console.error('Failed to load the Ride service from ride.proto');
   process.exit(1);
 }
 
 const server = new grpc.Server();
 
-server.addService(grpcObject.ride.Ride.service, {
+server.addService(serviceDef, {
   PublishRide: rideController.publishRide,
   GetRide: rideController.getRide,
-  SearchRides : rideController.searchRides,
+  SearchRides: rideController.searchRides,
   PaymentSuccess: rideController.paymentSuccess,
   GetRides: rideController.getRides,
-  CancelRide : rideController.cancelRide,
+  CancelRide: rideController.cancelRide,
 });
 
-const SERVER_ADDRESS = process.env.GRPC_SERVER_PORT || '50003';
-const Domain =
-  process.env.NODE_ENV === 'dev'
-    ? process.env.DEV_DOMAIN
-    : process.env.PRO_DOMAIN_USER;
+async function start(): Promise<void> {
+  await connectDB();
+  const address = `${env.GRPC_HOST}:${env.GRPC_PORT}`;
+  await new Promise<void>((resolve, reject) => {
+    server.bindAsync(address, grpc.ServerCredentials.createInsecure(), (err) =>
+      err ? reject(err) : resolve(),
+    );
+  });
+  console.log(`Ride-Service gRPC server listening on ${address}`);
+}
 
-server.bindAsync(
-  `${Domain}:${SERVER_ADDRESS}`,
-  grpc.ServerCredentials.createInsecure(),
-  (err, port) => {
-    if (err) {
-      console.error(`Failed to bind server: ${err}`);
-      return;
-    }
-    console.log(`gRPC server running at ${port}`);
+async function shutdown(signal: string): Promise<void> {
+  console.log(`${signal} received, shutting down Ride-Service`);
+  setTimeout(() => process.exit(1), 10_000).unref();
+  try {
+    await new Promise<void>((resolve) => server.tryShutdown(() => resolve()));
+    await disconnectDB();
+    process.exit(0);
+  } catch (err) {
+    console.error('Error during shutdown:', err);
+    process.exit(1);
   }
-);
+}
+
+process.on('SIGTERM', () => void shutdown('SIGTERM'));
+process.on('SIGINT', () => void shutdown('SIGINT'));
+
+start().catch((err) => {
+  console.error('Failed to start Ride-Service:', err);
+  process.exit(1);
+});

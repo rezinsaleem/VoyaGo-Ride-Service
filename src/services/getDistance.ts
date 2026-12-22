@@ -1,7 +1,8 @@
-const axios = require('axios');
-const apiKey = process.env.VITE_GOOGLE_API;
+import axios from 'axios';
+import { requireEnv } from '../config/env';
 
 const getDistance = async (origin: { lat: number; lng: number; }, destination: { lat: number; lng: number; }) => {
+  const apiKey = requireEnv('GOOGLE_MAPS_API_KEY', 'Ride search');
   const url = `https://maps.googleapis.com/maps/api/distancematrix/json?origins=${origin.lat},${origin.lng}&destinations=${destination.lat},${destination.lng}&key=${apiKey}`;
   try {
     const response = await axios.get(url);
