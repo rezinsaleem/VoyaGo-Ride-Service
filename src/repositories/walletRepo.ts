@@ -1,4 +1,5 @@
 import walletModel from "../entities/wallet";
+import { logger } from '../observability/logger';
 
 export default class WalletRepository {
   /**
@@ -35,8 +36,8 @@ export default class WalletRepository {
       // The wallet exists and already has this payment, so the filter didn't match and
       // the upsert collided with the unique userId: the entry is already there.
       if ((error as { code?: number }).code === 11000) return "already_recorded";
-      console.error("Error adding transaction:", (error as Error).message);
-      throw new Error("Error adding transaction to wallet.");
+      logger.error("Error adding transaction:", (error as Error).message);
+      throw new Error("Error adding transaction to wallet.", { cause: error });
     }
   };
 }

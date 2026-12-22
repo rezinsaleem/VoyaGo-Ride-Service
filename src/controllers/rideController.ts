@@ -1,5 +1,6 @@
 import RideUseCase from "../useCases/rideUseCase";
 import { RideRequest, RideSearchRequest } from "../utilities/interface";
+import { logger } from '../observability/logger';
 
 const rideUseCase = new RideUseCase();
 
@@ -51,7 +52,7 @@ export default class RideController {
 
       callback(null, response);
     } catch (error) {
-      console.error("Error while publishing ride:", error);
+      logger.error("Error while publishing ride:", error);
 
       callback(null, { error: (error as Error).message });
     }
@@ -70,7 +71,7 @@ export default class RideController {
       const user = await rideUseCase.getRide(id);
       callback(null, user);
     } catch (error) {
-      console.error("Error fetching Ride:", error);
+      logger.error("Error fetching Ride:", error);
       callback(null, { error: (error as Error).message });
     }
   };
@@ -101,7 +102,7 @@ export default class RideController {
       );
       callback(null, response);
     } catch (error) {
-      console.error("Error while Searching ride:", error);
+      logger.error("Error while Searching ride:", error);
 
       callback(null, { error: (error as Error).message });
     }
@@ -132,7 +133,7 @@ export default class RideController {
       const response = await rideUseCase.paymentSuccess(id,amount,paymentType,paymentId, passengerName, passengerId ,passengerPhone,passengerImage , passengerEmail, riderId, riderName, riderEmail, riderPhone);
       callback(null, response);
     } catch (error) {
-      console.error('Error while Booking:', error);
+      logger.error('Error while Booking:', error);
       callback(null, { error: (error as Error).message });
     }
   };
@@ -145,7 +146,7 @@ export default class RideController {
       const rides = await rideUseCase.getRides();
       callback(null, rides);
     } catch (error) {
-      console.error('Error fetching Rides:', error);
+      logger.error('Error fetching Rides:', error);
       callback(null, { error: (error as Error).message });
     }
   };
@@ -164,7 +165,7 @@ export default class RideController {
       const response = await rideUseCase.cancelRide(id, requesterId);
       callback(null, response);
     } catch (error) {
-      console.error('Error fetching Rides:', error);
+      logger.error('Error fetching Rides:', error);
       callback(null, { error: (error as Error).message });
     }
   };

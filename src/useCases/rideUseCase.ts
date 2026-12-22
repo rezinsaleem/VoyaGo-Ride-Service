@@ -5,11 +5,12 @@ import { sendMail } from "../services/sendMail";
 import WalletRepository from "../repositories/walletRepo";
 import Razorpay from "razorpay";
 import { requireEnv } from "../config/env";
+import { logger } from '../observability/logger';
 
 /** Emails are best-effort: a mail failure must never fail (or crash) a booking. */
 const notify = (to: string, subject: string, text: string) =>
   sendMail(to, subject, text).catch((err: Error) =>
-    console.error(`Failed to send "${subject}" email:`, err.message)
+    logger.error(`Failed to send "${subject}" email:`, err.message)
   );
 
 function validateRide(numSeats: number, pricePerSeat: number, riderId: string, rideDate: string): string | null {
@@ -131,11 +132,11 @@ export default class PublishRideUseCase {
       if (response.message === "RideCreated") {
         return { message: "Success", rideId: response.rideId };
       } else {
-        console.error("Error creating ride:", response);
+        logger.error("Error creating ride:", response);
         return { message: "RideNotCreated" };
       }
     } catch (error) {
-      console.error("Error in publishRide:", error);
+      logger.error("Error in publishRide:", error);
       return { message: (error as Error).message };
     }
   };
@@ -201,7 +202,7 @@ export default class PublishRideUseCase {
 
       return { rides: ranked };
     } catch (error) {
-      console.error("Error in Searching Ride:", error);
+      logger.error("Error in Searching Ride:", error);
       return { message: (error as Error).message };
     }
   };
@@ -243,7 +244,7 @@ export default class PublishRideUseCase {
           await razorpay.payments.refund(paymentId, { amount });
           return { message: "Seats full, amount refunded successfully!" };
         } catch (refundError) {
-          console.error("Refund failed:", (refundError as Error).message);
+          logger.error("Refund failed:", (refundError as Error).message);
           return { message: "Refund failed. Please contact support." };
         }
       }
@@ -293,7 +294,7 @@ export default class PublishRideUseCase {
 
       return { message: "success" };
     } catch (error) {
-      console.error("Error in paymentSuccess:", error);
+      logger.error("Error in paymentSuccess:", error);
       return { message: (error as Error).message };
     }
   };
@@ -323,7 +324,7 @@ export default class PublishRideUseCase {
       } as const;
       return { message: messages[result] };
     } catch (error) {
-      console.error(`Error canceling ride with ID ${id}:`, (error as Error).message);
+      logger.error(`Error canceling ride with ID ${id}:`, (error as Error).message);
       return { message: `Error: ${(error as Error).message}` };
     }
   };

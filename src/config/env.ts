@@ -7,6 +7,7 @@ const secret = z.string().min(16, 'must be at least 16 characters');
 
 const schema = z.object({
   NODE_ENV: z.enum(['development', 'production', 'test']).default('development'),
+  LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent']).default('info'),
   GRPC_HOST: z.string().min(1).default('0.0.0.0'),
   GRPC_PORT: z.coerce.number().int().positive().default(50003),
   MONGO_URI: z.string().min(1).default('mongodb://localhost:27017/VoyaGo-Ride'),

@@ -3,6 +3,7 @@
 import { PublishRideInterface } from "../utilities/interface";
 import rideModel from "../entities/ride";
 import { EARTH_RADIUS_KM, LatLng } from "../utilities/geo";
+import { logger } from '../observability/logger';
 
 export default class RideRepository {
 
@@ -45,8 +46,8 @@ export default class RideRepository {
         status: "available" 
       });
     } catch (error) {
-      console.error("Error finding active ride:", error);
-      throw new Error("Error finding active ride");
+      logger.error("Error finding active ride:", error);
+      throw new Error("Error finding active ride", { cause: error });
     }
   }
 
@@ -57,7 +58,7 @@ export default class RideRepository {
       await newRide.save();
       return { message: "RideCreated", rideId: newRide._id };
     } catch (error) {
-      console.error("Error saving ride:", error);
+      logger.error("Error saving ride:", error);
       return { message: "ErrorSavingRide", error };
     }
   }
@@ -67,8 +68,8 @@ export default class RideRepository {
     try {
       return await rideModel.findById(rideId);
     } catch (error) {
-      console.error("Error finding ride by ID:", error);
-      throw new Error("Error finding ride by ID");
+      logger.error("Error finding ride by ID:", error);
+      throw new Error("Error finding ride by ID", { cause: error });
     }
   }
 
@@ -77,8 +78,8 @@ export default class RideRepository {
       const ride = await rideModel.findById(id)
       return ride;
     } catch (error) {
-      console.error('Error finding ride: ', (error as Error).message);
-      throw new Error('Ride search failed');
+      logger.error('Error finding ride: ', (error as Error).message);
+      throw new Error('Ride search failed', { cause: error });
     }
   };
 
@@ -142,8 +143,8 @@ export default class RideRepository {
       const rides = await rideModel.find()
       return rides;
     } catch (error) {
-      console.error('Error finding Rides: ', (error as Error).message);
-      throw new Error('Rides search failed');
+      logger.error('Error finding Rides: ', (error as Error).message);
+      throw new Error('Rides search failed', { cause: error });
     }
   }; 
 

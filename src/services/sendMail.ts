@@ -1,5 +1,6 @@
 import nodemailer, { Transporter } from 'nodemailer';
 import { env } from '../config/env';
+import { logger } from '../observability/logger';
 
 let transporter: Transporter | undefined;
 
@@ -19,7 +20,7 @@ export const sendMail = async (email: string, subject: string, text: string): Pr
       throw new Error('Email is not configured: set SMTP_USER and SMTP_PASS');
     }
     // Local development without SMTP: print the mail instead of sending it.
-    console.log(`[mail:dev] to=${email} subject="${subject}"\n${text}`);
+    logger.info(`[mail:dev] to=${email} subject="${subject}"\n${text}`);
     return;
   }
   await mailer.sendMail({ from: env.SMTP_USER, to: email, subject, text });
