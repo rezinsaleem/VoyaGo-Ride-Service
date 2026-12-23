@@ -1,4 +1,4 @@
-import RideRepository from '../repositories/rideRepo';
+import RideRepository, { type SeatList } from '../repositories/rideRepo';
 import WalletRepository from '../repositories/walletRepo';
 import type { Passenger } from '../entities/ride';
 import { getRazorpay } from '../services/payments';
@@ -33,10 +33,13 @@ const staleBefore = () => new Date(Date.now() - STALE_CLAIM_MS);
 async function refundSeat(
   rideId: string,
   paymentId: string,
+  list: SeatList,
 ): Promise<'refunded' | 'failed' | 'skipped'> {
-  const ride = await rides.claimRefund(rideId, paymentId, staleBefore(), MAX_REFUND_ATTEMPTS);
+  const ride = await rides.claimRefund(rideId, paymentId, staleBefore(), MAX_REFUND_ATTEMPTS, list);
   if (!ride) return 'skipped';
-  const seat = ride.passengers.find((p) => p.paymentId === paymentId) as Passenger;
+  const seat = (ride[list] as Passenger[]).find((p) => p.paymentId === paymentId)!;
+  // Why the money goes back: the passenger cancelled, or the driver did.
+  const byPassenger = seat.refund?.reason === 'booking_cancelled';
 
   try {
     const razorpay = getRazorpay();
@@ -47,7 +50,10 @@ async function refundSeat(
     if (owed > 0) {
       const refund = await razorpay.payments.refund(paymentId, {
         amount: owed,
-        notes: { rideId, reason: 'ride cancelled by driver' },
+        notes: {
+          rideId,
+          reason: byPassenger ? 'booking cancelled by passenger' : 'ride cancelled by driver',
+        },
       });
       refundId = refund.id;
     } else {
@@ -67,7 +73,9 @@ async function refundSeat(
         seat.name,
         'credit',
         total,
-        'Refund: the driver cancelled the ride',
+        byPassenger
+          ? 'Refund: you cancelled your booking'
+          : 'Refund: the driver cancelled the ride',
         rideId,
         key,
       ),
@@ -76,7 +84,9 @@ async function refundSeat(
         driverName,
         'debit',
         driver,
-        `Ride cancelled: refund to ${seat.name}`,
+        byPassenger
+          ? `${seat.name} cancelled their booking`
+          : `Ride cancelled: refund to ${seat.name}`,
         rideId,
         key,
       ),
@@ -90,17 +100,30 @@ async function refundSeat(
         key,
       ),
     ]);
-    await rides.finishRefund(rideId, paymentId, { status: 'refunded', refundId, amount: paid });
+    await rides.finishRefund(
+      rideId,
+      paymentId,
+      { status: 'refunded', refundId, amount: paid },
+      list,
+    );
 
     if (seat.email) {
+      const trip = `from ${ride.start_address} to ${ride.end_address}`;
       sendMail(
         seat.email,
-        'Your ride was cancelled: full refund on its way',
+        byPassenger
+          ? 'Booking cancelled: full refund on its way'
+          : 'Your ride was cancelled: full refund on its way',
         `Hello ${seat.name},\n\n` +
-          `The driver has cancelled your ride from ${ride.start_address} to ${ride.end_address}.\n\n` +
+          (byPassenger
+            ? `You cancelled your booking for the ride ${trip}.\n\n`
+            : `The driver has cancelled your ride ${trip}.\n\n`) +
           `We have refunded ₹${total} to the card or account you paid with. ` +
           `Banks usually show it within 5 to 7 working days.\n\n` +
-          `Sorry for the change of plans. You can search for another ride on VoyaGo.\n\nVoyaGo Team`,
+          (byPassenger
+            ? ''
+            : 'Sorry for the change of plans. You can search for another ride on VoyaGo.\n\n') +
+          `VoyaGo Team`,
       ).catch((err: Error) => logger.error('Failed to send refund email:', err.message));
     }
     return 'refunded';
@@ -109,23 +132,25 @@ async function refundSeat(
       (error as { error?: { description?: string } }).error?.description ??
       (error as Error).message;
     logger.error(`Refund failed for payment ${paymentId} on ride ${rideId}:`, message);
-    await rides.finishRefund(rideId, paymentId, { status: 'failed', error: String(message) });
+    await rides.finishRefund(rideId, paymentId, { status: 'failed', error: String(message) }, list);
     return 'failed';
   }
 }
 
-/** Refunds every paid seat of a cancelled ride that is still owed one. */
+/** Refunds every seat of a ride that is owed one: a cancelled ride's, or cancelled bookings'. */
 export async function settleRefunds(rideId: string): Promise<RefundSummary> {
   const ride = await rides.findById(rideId);
   const summary: RefundSummary = { refunded: 0, failed: 0 };
   if (!ride) return summary;
-  const owed = ride.passengers.filter(
-    (p) => p.paymentId && p.refund && p.refund.status !== 'refunded',
-  );
-  // One at a time: a ride has at most a handful of seats, and it keeps Razorpay calls gentle.
-  for (const seat of owed) {
-    const result = await refundSeat(rideId, seat.paymentId!);
-    if (result !== 'skipped') summary[result] += 1;
+  for (const list of ['passengers', 'cancelledBookings'] as const) {
+    const owed = ((ride[list] ?? []) as Passenger[]).filter(
+      (p) => p.paymentId && p.refund && p.refund.status !== 'refunded',
+    );
+    // One at a time: a ride has at most a handful of seats, and it keeps Razorpay calls gentle.
+    for (const seat of owed) {
+      const result = await refundSeat(rideId, seat.paymentId!, list);
+      if (result !== 'skipped') summary[result] += 1;
+    }
   }
   return summary;
 }

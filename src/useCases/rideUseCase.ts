@@ -6,6 +6,8 @@ import WalletRepository from '../repositories/walletRepo';
 import { getRazorpay } from '../services/payments';
 import { splitFare } from '../utilities/fare';
 import { settleRefunds } from './refunds';
+import { cancellationTerms } from '../utilities/cancellation';
+import type { Passenger } from '../entities/ride';
 import { logger } from '../observability/logger';
 import { clashesWith } from '../utilities/schedule';
 import { RideChanges, planRideEdit } from '../utilities/rideEdit';
@@ -343,6 +345,58 @@ export default class PublishRideUseCase {
     };
   };
 
+  /**
+   * A passenger cancels their booking: every seat they hold on the ride goes
+   * back on sale, refunded in full if it's at least 24 hours before departure.
+   */
+  cancelBooking = async (id: string, passengerId: string) => {
+    const fail = (message: string, reason = '') => ({ message, reason, seatsReleased: 0 });
+    const ride = passengerId ? await rideRepository.findById(id).catch(() => null) : null;
+    if (!ride) return fail('Ride not found');
+    const seats = ride.toObject().passengers.filter((p: Passenger) => p.id === passengerId);
+    if (seats.length === 0) return fail('Booking not found');
+    if (ride.status === 'cancelled') return fail('The driver cancelled this ride', 'conflict');
+
+    const { departed, refundable } = cancellationTerms(ride.rideDate, ride.rideTime);
+    if (departed) return fail('This ride has already left', 'conflict');
+
+    const released = await rideRepository.releaseBooking(id, passengerId, seats, refundable);
+    if (!released) return fail('Your booking changed meanwhile. Reload and try again.', 'conflict');
+
+    const paid = seats.filter((s: Passenger) => s.paymentId);
+    const refundAmount = refundable
+      ? paid.reduce(
+          (sum: number, s: Passenger) => sum + (s.amountPaid ?? ride.pricePerSeat * 100),
+          0,
+        )
+      : 0;
+    let refundsPending = 0;
+    if (refundable && paid.length > 0) {
+      const { failed } = await settleRefunds(id).catch((error: Error) => {
+        logger.error(`Refunds for cancelled booking on ride ${id} will be retried:`, error.message);
+        return { refunded: 0, failed: paid.length };
+      });
+      refundsPending = failed;
+    } else if (seats[0].email) {
+      // No refund to send, so no refund email: confirm the cancellation itself.
+      notify(
+        seats[0].email,
+        'Booking cancelled',
+        `Hello ${seats[0].name},\n\nYou cancelled your booking for the ride from ` +
+          `${ride.start_address} to ${ride.end_address}. It was less than 24 hours ` +
+          `before departure, so there is no refund.\n\nVoyaGo Team`,
+      );
+    }
+    return {
+      message: 'success',
+      reason: '',
+      seatsReleased: seats.length,
+      refundable,
+      refundAmount,
+      refundsPending,
+    };
+  };
+
   /** A user's ride history; a passenger gets seat counts but never other passengers. */
   getUserRides = async (userId: string) => {
     if (!userId) return { rides: [] };
@@ -350,6 +404,10 @@ export default class PublishRideUseCase {
     return {
       rides: rides.map((ride) => {
         const driving = ride.riderId === userId;
+        const booked = ride.passengers.filter((p) => p.id === userId);
+        const given = (ride.cancelledBookings ?? []).filter((p) => p.id === userId);
+        // Seats still held show as the booking; with none left, the cancelled ones do.
+        const mine = booked.length > 0 ? booked : given;
         return {
           _id: String(ride._id),
           role: driving ? 'driver' : 'passenger',
@@ -361,10 +419,9 @@ export default class PublishRideUseCase {
           pricePerSeat: ride.pricePerSeat,
           seatsLeft: Math.max(ride.numSeats, 0),
           seatsBooked: ride.passengers.length,
-          mySeats: driving ? 0 : ride.passengers.filter((p) => p.id === userId).length,
-          refundStatus: driving
-            ? ''
-            : (ride.passengers.find((p) => p.id === userId && p.refund)?.refund?.status ?? ''),
+          mySeats: driving ? 0 : mine.length,
+          refundStatus: driving ? '' : (mine.find((p) => p.refund)?.refund?.status ?? ''),
+          bookingCancelled: !driving && booked.length === 0 && given.length > 0,
           status: ride.status,
           riderId: ride.riderId,
         };

@@ -13,6 +13,28 @@ service Ride {
   rpc GetUserRides(GetUserRidesRequest) returns (GetUserRidesResponse);
   // The driver changes the day, time, seats, price, car or note of their ride.
   rpc UpdateRide(UpdateRideRequest) returns (UpdateRideResponse);
+  // A passenger gives up their seats: full refund until 24 hours before departure.
+  rpc CancelBooking(CancelBookingRequest) returns (CancelBookingResponse);
+}
+
+message CancelBookingRequest {
+  string id = 1;
+  // Authenticated caller, set by the gateway: the passenger whose seats are released.
+  string passengerId = 2;
+}
+
+message CancelBookingResponse {
+  // "success", "Ride not found", "Booking not found", or a conflict message.
+  string message = 1;
+  // "conflict" when message is a conflict.
+  string reason = 2;
+  int32 seatsReleased = 3;
+  // True when cancelled early enough for a full refund.
+  bool refundable = 4;
+  // Paise being refunded, when refundable.
+  int64 refundAmount = 5;
+  // Refunds that failed for now; retried automatically.
+  int32 refundsPending = 6;
 }
 
 message UpdateRideRequest {
@@ -59,6 +81,8 @@ message UserRide {
   string riderId = 13;
   // For a passenger on a cancelled ride: "pending", "processing", "refunded" or "failed".
   string refundStatus = 14;
+  // The passenger cancelled this booking themselves.
+  bool bookingCancelled = 15;
 }
 
 message GetUserRidesResponse {

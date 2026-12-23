@@ -1,7 +1,10 @@
 // src/repositories/rideRepo.ts
 
 import { PublishRideInterface } from '../utilities/interface';
-import rideModel from '../entities/ride';
+import rideModel, { type Passenger } from '../entities/ride';
+
+/** The two lists a paid seat can sit in. */
+export type SeatList = 'passengers' | 'cancelledBookings';
 import { EARTH_RADIUS_KM, LatLng } from '../utilities/geo';
 import { logger } from '../observability/logger';
 
@@ -97,7 +100,7 @@ export default class RideRepository {
       {
         $set: {
           status: 'cancelled',
-          'passengers.$[paid].refund': { status: 'pending', attempts: 0 },
+          'passengers.$[paid].refund': { status: 'pending', attempts: 0, reason: 'ride_cancelled' },
         },
       },
       {
@@ -135,7 +138,9 @@ export default class RideRepository {
         _id: id,
         status: 'available',
         numSeats: { $gt: 0 },
+        // A payment already used, even for a booking since cancelled, never books again.
         'passengers.paymentId': { $ne: paymentId },
+        'cancelledBookings.paymentId': { $ne: paymentId },
       },
       {
         $push: { passengers: { ...passenger, paymentId } },
@@ -145,9 +150,12 @@ export default class RideRepository {
     );
     if (updated) return 'success';
 
-    const ride = await rideModel.findById(id, { passengers: 1 }).lean();
+    const ride = await rideModel
+      .findById(id, { 'passengers.paymentId': 1, 'cancelledBookings.paymentId': 1 })
+      .lean();
     if (!ride) throw new Error('Ride not found');
-    if (ride.passengers.some((p) => p.paymentId === paymentId)) return 'duplicate';
+    const used = [...ride.passengers, ...(ride.cancelledBookings ?? [])];
+    if (used.some((p) => p.paymentId === paymentId)) return 'duplicate';
     return 'failed'; // full or no longer available
   };
 
@@ -162,34 +170,73 @@ export default class RideRepository {
   };
 
   /**
+   * Gives a passenger's seats back: moves their `seats` from `passengers` to
+   * `cancelledBookings` and frees them, in one write. It only applies while the
+   * ride is available and the passenger still holds exactly as many seats as
+   * the caller read, so a seat booked or cancelled meanwhile makes it a no-op
+   * (returns null) instead of being lost. Paid seats get a pending refund when
+   * `refundable`.
+   */
+  releaseBooking = async (
+    rideId: string,
+    passengerId: string,
+    seats: Passenger[],
+    refundable: boolean,
+  ) => {
+    const cancelledAt = new Date();
+    const moved = seats.map((seat) => ({
+      ...seat,
+      cancelledAt,
+      ...(refundable && seat.paymentId
+        ? { refund: { status: 'pending', attempts: 0, reason: 'booking_cancelled' } }
+        : {}),
+    }));
+    const held = {
+      $size: { $filter: { input: '$passengers', cond: { $eq: ['$$this.id', passengerId] } } },
+    };
+    return rideModel.findOneAndUpdate(
+      { _id: rideId, status: 'available', $expr: { $eq: [held, seats.length] } },
+      {
+        $pull: { passengers: { id: passengerId } },
+        $push: { cancelledBookings: { $each: moved } },
+        $inc: { numSeats: seats.length },
+      },
+      { new: true },
+    );
+  };
+
+  /** Owed refunds in `list`: pending or failed under the limit, or a stale claim. */
+  private owed = (staleBefore: Date, maxAttempts: number) => ({
+    $or: [
+      { 'refund.status': { $in: ['pending', 'failed'] }, 'refund.attempts': { $lt: maxAttempts } },
+      { 'refund.status': 'processing', 'refund.claimedAt': { $lt: staleBefore } },
+    ],
+  });
+
+  /**
    * Claims one seat's refund for this worker: pending or failed (under the
    * attempt limit), or a processing claim older than `staleBefore`. Returns the
    * ride if this call won the claim, null if someone else holds it or it's done.
    */
-  claimRefund = async (rideId: string, paymentId: string, staleBefore: Date, maxAttempts: number) =>
+  claimRefund = async (
+    rideId: string,
+    paymentId: string,
+    staleBefore: Date,
+    maxAttempts: number,
+    list: SeatList = 'passengers',
+  ) =>
     rideModel
       .findOneAndUpdate(
         {
           _id: rideId,
-          passengers: {
-            $elemMatch: {
-              paymentId,
-              $or: [
-                {
-                  'refund.status': { $in: ['pending', 'failed'] },
-                  'refund.attempts': { $lt: maxAttempts },
-                },
-                { 'refund.status': 'processing', 'refund.claimedAt': { $lt: staleBefore } },
-              ],
-            },
-          },
+          [list]: { $elemMatch: { paymentId, ...this.owed(staleBefore, maxAttempts) } },
         },
         {
           $set: {
-            'passengers.$.refund.status': 'processing',
-            'passengers.$.refund.claimedAt': new Date(),
+            [`${list}.$.refund.status`]: 'processing',
+            [`${list}.$.refund.claimedAt`]: new Date(),
           },
-          $inc: { 'passengers.$.refund.attempts': 1 },
+          $inc: { [`${list}.$.refund.attempts`]: 1 },
         },
         { new: true },
       )
@@ -202,16 +249,18 @@ export default class RideRepository {
     outcome:
       | { status: 'refunded'; refundId: string; amount: number }
       | { status: 'failed'; error: string },
+    list: SeatList = 'passengers',
   ) => {
-    const set: Record<string, unknown> = { 'passengers.$.refund.status': outcome.status };
+    const at = `${list}.$.refund`;
+    const set: Record<string, unknown> = { [`${at}.status`]: outcome.status };
     if (outcome.status === 'refunded') {
-      set['passengers.$.refund.refundId'] = outcome.refundId;
-      set['passengers.$.refund.amount'] = outcome.amount;
-      set['passengers.$.refund.at'] = new Date();
+      set[`${at}.refundId`] = outcome.refundId;
+      set[`${at}.amount`] = outcome.amount;
+      set[`${at}.at`] = new Date();
     } else {
-      set['passengers.$.refund.error'] = outcome.error;
+      set[`${at}.error`] = outcome.error;
     }
-    await rideModel.updateOne({ _id: rideId, 'passengers.paymentId': paymentId }, { $set: set });
+    await rideModel.updateOne({ _id: rideId, [`${list}.paymentId`]: paymentId }, { $set: set });
   };
 
   /** Ids of rides with refunds still to make (or stuck mid-claim), oldest first. */
@@ -219,17 +268,10 @@ export default class RideRepository {
     rideModel
       .find(
         {
-          passengers: {
-            $elemMatch: {
-              $or: [
-                {
-                  'refund.status': { $in: ['pending', 'failed'] },
-                  'refund.attempts': { $lt: maxAttempts },
-                },
-                { 'refund.status': 'processing', 'refund.claimedAt': { $lt: staleBefore } },
-              ],
-            },
-          },
+          $or: [
+            { passengers: { $elemMatch: this.owed(staleBefore, maxAttempts) } },
+            { cancelledBookings: { $elemMatch: this.owed(staleBefore, maxAttempts) } },
+          ],
         },
         { _id: 1 },
       )
@@ -262,7 +304,13 @@ export default class RideRepository {
   findByUser = async (userId: string, limit = 100) =>
     rideModel
       .find(
-        { $or: [{ riderId: userId }, { 'passengers.id': userId }] },
+        {
+          $or: [
+            { riderId: userId },
+            { 'passengers.id': userId },
+            { 'cancelledBookings.id': userId },
+          ],
+        },
         {
           start_address: 1,
           end_address: 1,
@@ -275,6 +323,8 @@ export default class RideRepository {
           riderId: 1,
           'passengers.id': 1,
           'passengers.refund.status': 1,
+          'cancelledBookings.id': 1,
+          'cancelledBookings.refund.status': 1,
         },
       )
       .sort({ rideDate: -1, _id: -1 })

@@ -14,6 +14,8 @@ export interface Refund {
   amount?: number; // paise actually refunded
   at?: Date;
   error?: string;
+  /** Why it is owed: the driver cancelled the ride, or the passenger their booking. */
+  reason?: 'ride_cancelled' | 'booking_cancelled';
 }
 
 // Define the Passenger interface
@@ -26,6 +28,10 @@ export interface Passenger {
   email?: string; // for the refund email; absent on bookings made before refunds
   amountPaid?: number; // paise
   refund?: Refund;
+}
+
+export interface CancelledSeat extends Passenger {
+  cancelledAt: Date;
 }
 
 // Define the Ride interface
@@ -48,6 +54,7 @@ interface RideInterface extends Document {
   status: string;
   riderId: string;
   passengers: Passenger[]; // Define passengers as an array of Passenger objects
+  cancelledBookings: CancelledSeat[];
   // Derived from the lat/lng fields; used by the geo search.
   start_location?: GeoPoint;
   end_location?: GeoPoint;
@@ -60,6 +67,43 @@ const PointSchema = new Schema(
   },
   { _id: false },
 );
+
+/** One booked seat. */
+const SeatSchema = new Schema({
+  id: { type: String, required: true },
+  name: { type: String, required: true },
+  phoneNumber: { type: Number, required: true },
+  image: { type: String, required: true },
+  // Razorpay payment that paid for this seat; makes booking idempotent.
+  paymentId: { type: String },
+  email: { type: String },
+  amountPaid: { type: Number },
+  refund: {
+    type: new Schema(
+      {
+        status: {
+          type: String,
+          enum: ['pending', 'processing', 'refunded', 'failed'],
+          required: true,
+        },
+        attempts: { type: Number, default: 0 },
+        claimedAt: Date,
+        refundId: String,
+        amount: Number,
+        at: Date,
+        error: String,
+        reason: { type: String, enum: ['ride_cancelled', 'booking_cancelled'] },
+      },
+      { _id: false },
+    ),
+  },
+});
+
+/** A seat the passenger gave up: the seat as booked, plus when. */
+const CancelledSeatSchema = new Schema({
+  ...SeatSchema.obj,
+  cancelledAt: { type: Date, required: true },
+});
 
 // Define the Ride schema
 const RideSchema: Schema = new Schema(
@@ -132,37 +176,13 @@ const RideSchema: Schema = new Schema(
       required: true,
     },
     passengers: {
-      type: [
-        {
-          id: { type: String, required: true },
-          name: { type: String, required: true },
-          phoneNumber: { type: Number, required: true },
-          image: { type: String, required: true },
-          // Razorpay payment that paid for this seat; makes booking idempotent.
-          paymentId: { type: String },
-          email: { type: String },
-          amountPaid: { type: Number },
-          refund: {
-            type: new Schema(
-              {
-                status: {
-                  type: String,
-                  enum: ['pending', 'processing', 'refunded', 'failed'],
-                  required: true,
-                },
-                attempts: { type: Number, default: 0 },
-                claimedAt: Date,
-                refundId: String,
-                amount: Number,
-                at: Date,
-                error: String,
-              },
-              { _id: false },
-            ),
-          },
-        },
-      ],
+      type: [SeatSchema],
       required: true,
+      default: [],
+    },
+    // Bookings the passenger cancelled: kept for their history and refund.
+    cancelledBookings: {
+      type: [CancelledSeatSchema],
       default: [],
     },
   },
@@ -188,6 +208,9 @@ RideSchema.index({ riderId: 1, rideDate: 1 });
 RideSchema.index({ 'passengers.id': 1, rideDate: -1 });
 // Refunds still owed, for the retry sweep. Sparse: almost every ride has none.
 RideSchema.index({ 'passengers.refund.status': 1 }, { sparse: true });
+RideSchema.index({ 'cancelledBookings.refund.status': 1 }, { sparse: true });
+// Ride history: bookings a passenger cancelled still show.
+RideSchema.index({ 'cancelledBookings.id': 1 }, { sparse: true });
 
 // Create the Ride model
 const rideModel = mongoose.model<RideInterface>('Rides', RideSchema);
