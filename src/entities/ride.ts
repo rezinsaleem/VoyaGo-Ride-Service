@@ -1,13 +1,31 @@
 import mongoose, { Schema, Document } from 'mongoose';
 import { GeoPoint, toPoint } from '../utilities/geo';
 
+/**
+ * Where a paid seat's refund stands after the driver cancels. Set to pending in
+ * the same write that cancels the ride; "processing" is a claim by one worker,
+ * and a claim older than a few minutes is taken over (the worker died).
+ */
+export interface Refund {
+  status: 'pending' | 'processing' | 'refunded' | 'failed';
+  attempts: number;
+  claimedAt?: Date;
+  refundId?: string;
+  amount?: number; // paise actually refunded
+  at?: Date;
+  error?: string;
+}
+
 // Define the Passenger interface
-interface Passenger {
+export interface Passenger {
   id: string;
   name: string;
   phoneNumber: number;
   image: string;
   paymentId?: string;
+  email?: string; // for the refund email; absent on bookings made before refunds
+  amountPaid?: number; // paise
+  refund?: Refund;
 }
 
 // Define the Ride interface
@@ -122,6 +140,26 @@ const RideSchema: Schema = new Schema(
           image: { type: String, required: true },
           // Razorpay payment that paid for this seat; makes booking idempotent.
           paymentId: { type: String },
+          email: { type: String },
+          amountPaid: { type: Number },
+          refund: {
+            type: new Schema(
+              {
+                status: {
+                  type: String,
+                  enum: ['pending', 'processing', 'refunded', 'failed'],
+                  required: true,
+                },
+                attempts: { type: Number, default: 0 },
+                claimedAt: Date,
+                refundId: String,
+                amount: Number,
+                at: Date,
+                error: String,
+              },
+              { _id: false },
+            ),
+          },
         },
       ],
       required: true,
@@ -148,6 +186,8 @@ RideSchema.index({ end_location: '2dsphere' });
 RideSchema.index({ riderId: 1, rideDate: 1 });
 // Ride history: the rides a user has a seat on.
 RideSchema.index({ 'passengers.id': 1, rideDate: -1 });
+// Refunds still owed, for the retry sweep. Sparse: almost every ride has none.
+RideSchema.index({ 'passengers.refund.status': 1 }, { sparse: true });
 
 // Create the Ride model
 const rideModel = mongoose.model<RideInterface>('Rides', RideSchema);

@@ -8,7 +8,7 @@ service Ride {
 
   rpc PaymentSuccess(PaymentSuccessRequest) returns (PaymentSuccessResponse);
   rpc GetRides(Empty) returns (GetRidesResponse);
-  rpc CancelRide(CancelRideRequest) returns (PaymentSuccessResponse);
+  rpc CancelRide(CancelRideRequest) returns (CancelRideResponse);
   // Rides the user drives or has a seat on, newest first.
   rpc GetUserRides(GetUserRidesRequest) returns (GetUserRidesResponse);
   // The driver changes the day, time, seats, price, car or note of their ride.
@@ -57,6 +57,8 @@ message UserRide {
   int32 mySeats = 11;           // seats this user booked; 0 for the driver
   string status = 12;
   string riderId = 13;
+  // For a passenger on a cancelled ride: "pending", "processing", "refunded" or "failed".
+  string refundStatus = 14;
 }
 
 message GetUserRidesResponse {
@@ -67,6 +69,15 @@ message CancelRideRequest {
   string id = 1;
   // Authenticated caller, set by the gateway; only the ride's driver may cancel.
   string requesterId = 2;
+}
+
+message CancelRideResponse {
+  // "success", "Forbidden", "Ride not found" or "Ride is already cancelled".
+  string message = 1;
+  // Paid seats refunded during this call.
+  int32 refunded = 2;
+  // Paid seats whose refund failed for now; retried automatically.
+  int32 refundsPending = 3;
 }
 
 message RideMessage {

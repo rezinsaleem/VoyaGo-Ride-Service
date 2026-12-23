@@ -3,8 +3,9 @@ import { PublishRideInterface } from '../utilities/interface';
 import { SEARCH_RADIUS_KM, distanceKm, isValidLatLng, utcDayRange } from '../utilities/geo';
 import { sendMail } from '../services/sendMail';
 import WalletRepository from '../repositories/walletRepo';
-import Razorpay from 'razorpay';
-import { requireEnv } from '../config/env';
+import { getRazorpay } from '../services/payments';
+import { splitFare } from '../utilities/fare';
+import { settleRefunds } from './refunds';
 import { logger } from '../observability/logger';
 import { clashesWith } from '../utilities/schedule';
 import { RideChanges, planRideEdit } from '../utilities/rideEdit';
@@ -185,9 +186,11 @@ export default class PublishRideUseCase {
     riderPhone: number,
   ) => {
     try {
-      const amountInRupees = amount / 100;
-      const amountVoyaGo = Math.round(amountInRupees * 0.07); // 7% platform fee
-      const amountRider = Math.round(amountInRupees - amountVoyaGo);
+      const {
+        total: amountInRupees,
+        platform: amountVoyaGo,
+        driver: amountRider,
+      } = splitFare(amount);
 
       // Atomic, idempotent seat booking (see RideRepository.bookSeat)
       const booking = await rideRepository.bookSeat(
@@ -197,6 +200,8 @@ export default class PublishRideUseCase {
           name: passengerName,
           phoneNumber: passengerPhone,
           image: passengerImage,
+          email: passengerEmail,
+          amountPaid: amount,
         },
         paymentId,
       );
@@ -204,11 +209,7 @@ export default class PublishRideUseCase {
       if (booking === 'failed') {
         // Paid, but the ride filled up (or was cancelled) in the meantime: refund in full.
         try {
-          const razorpay = new Razorpay({
-            key_id: requireEnv('RAZORPAY_KEY_ID', 'Payments'),
-            key_secret: requireEnv('RAZORPAY_KEY_SECRET', 'Payments'),
-          });
-          await razorpay.payments.refund(paymentId, { amount });
+          await getRazorpay().payments.refund(paymentId, { amount });
           return { message: 'Seats full, amount refunded successfully!' };
         } catch (refundError) {
           logger.error('Refund failed:', (refundError as Error).message);
@@ -361,6 +362,9 @@ export default class PublishRideUseCase {
           seatsLeft: Math.max(ride.numSeats, 0),
           seatsBooked: ride.passengers.length,
           mySeats: driving ? 0 : ride.passengers.filter((p) => p.id === userId).length,
+          refundStatus: driving
+            ? ''
+            : (ride.passengers.find((p) => p.id === userId && p.refund)?.refund?.status ?? ''),
           status: ride.status,
           riderId: ride.riderId,
         };
@@ -368,7 +372,14 @@ export default class PublishRideUseCase {
     };
   };
 
-  cancelRide = async (id: string, requesterId: string): Promise<{ message: string }> => {
+  /**
+   * The driver cancels; every paid seat is refunded in full. Refunds that fail
+   * here stay on record and the retry sweep (startRefundRetries) finishes them.
+   */
+  cancelRide = async (
+    id: string,
+    requesterId: string,
+  ): Promise<{ message: string; refunded?: number; refundsPending?: number }> => {
     try {
       if (!requesterId) return { message: 'Forbidden' };
       const result = await rideRepository.cancelByRider(id, requesterId);
@@ -378,7 +389,13 @@ export default class PublishRideUseCase {
         forbidden: 'Forbidden',
         already_cancelled: 'Ride is already cancelled',
       } as const;
-      return { message: messages[result] };
+      if (result !== 'cancelled') return { message: messages[result] };
+      // The ride is cancelled and the refunds are on record whatever happens next.
+      const refunds = await settleRefunds(id).catch((error: Error) => {
+        logger.error(`Refunds for cancelled ride ${id} will be retried:`, error.message);
+        return { refunded: 0, failed: 0 };
+      });
+      return { message: 'success', refunded: refunds.refunded, refundsPending: refunds.failed };
     } catch (error) {
       logger.error(`Error canceling ride with ID ${id}:`, (error as Error).message);
       return { message: `Error: ${(error as Error).message}` };

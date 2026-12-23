@@ -7,6 +7,12 @@ export default class WalletRepository {
    * Idempotent per (wallet, paymentId): replaying the same payment is a no-op, so a
    * retried confirmation can safely re-run every ledger write.
    */
+  /** The name a user's wallet entries carry, for entries written without a fresh lookup. */
+  nameOf = async (userId: string): Promise<string | undefined> => {
+    const wallet = await walletModel.findOne({ userId }, { 'transactions.userName': 1 }).lean();
+    return wallet?.transactions?.[0]?.userName;
+  };
+
   addTransaction = async (
     userId: string,
     userName: string,

@@ -85,6 +85,8 @@ export default class RideRepository {
   /**
    * Cancels a ride only if `requesterId` is its driver. The ownership check and the
    * update are one atomic query, so there's no window between checking and writing.
+   * The same write marks every paid seat's refund as pending, so a crash right
+   * after cancelling can't leave a paid passenger without a refund on record.
    */
   cancelByRider = async (
     id: string,
@@ -92,8 +94,16 @@ export default class RideRepository {
   ): Promise<'cancelled' | 'not_found' | 'forbidden' | 'already_cancelled'> => {
     const updated = await rideModel.findOneAndUpdate(
       { _id: id, riderId: requesterId, status: { $ne: 'cancelled' } },
-      { $set: { status: 'cancelled' } },
-      { new: true },
+      {
+        $set: {
+          status: 'cancelled',
+          'passengers.$[paid].refund': { status: 'pending', attempts: 0 },
+        },
+      },
+      {
+        new: true,
+        arrayFilters: [{ 'paid.paymentId': { $exists: true }, 'paid.refund': { $exists: false } }],
+      },
     );
     if (updated) return 'cancelled';
 
@@ -110,7 +120,14 @@ export default class RideRepository {
    */
   bookSeat = async (
     id: string,
-    passenger: { id: string; name: string; phoneNumber: number; image: string },
+    passenger: {
+      id: string;
+      name: string;
+      phoneNumber: number;
+      image: string;
+      email?: string;
+      amountPaid?: number;
+    },
     paymentId: string,
   ): Promise<'success' | 'duplicate' | 'failed'> => {
     const updated = await rideModel.findOneAndUpdate(
@@ -143,6 +160,82 @@ export default class RideRepository {
       throw new Error('Rides search failed', { cause: error });
     }
   };
+
+  /**
+   * Claims one seat's refund for this worker: pending or failed (under the
+   * attempt limit), or a processing claim older than `staleBefore`. Returns the
+   * ride if this call won the claim, null if someone else holds it or it's done.
+   */
+  claimRefund = async (rideId: string, paymentId: string, staleBefore: Date, maxAttempts: number) =>
+    rideModel
+      .findOneAndUpdate(
+        {
+          _id: rideId,
+          passengers: {
+            $elemMatch: {
+              paymentId,
+              $or: [
+                {
+                  'refund.status': { $in: ['pending', 'failed'] },
+                  'refund.attempts': { $lt: maxAttempts },
+                },
+                { 'refund.status': 'processing', 'refund.claimedAt': { $lt: staleBefore } },
+              ],
+            },
+          },
+        },
+        {
+          $set: {
+            'passengers.$.refund.status': 'processing',
+            'passengers.$.refund.claimedAt': new Date(),
+          },
+          $inc: { 'passengers.$.refund.attempts': 1 },
+        },
+        { new: true },
+      )
+      .lean();
+
+  /** Records how a claimed refund ended. */
+  finishRefund = async (
+    rideId: string,
+    paymentId: string,
+    outcome:
+      | { status: 'refunded'; refundId: string; amount: number }
+      | { status: 'failed'; error: string },
+  ) => {
+    const set: Record<string, unknown> = { 'passengers.$.refund.status': outcome.status };
+    if (outcome.status === 'refunded') {
+      set['passengers.$.refund.refundId'] = outcome.refundId;
+      set['passengers.$.refund.amount'] = outcome.amount;
+      set['passengers.$.refund.at'] = new Date();
+    } else {
+      set['passengers.$.refund.error'] = outcome.error;
+    }
+    await rideModel.updateOne({ _id: rideId, 'passengers.paymentId': paymentId }, { $set: set });
+  };
+
+  /** Ids of rides with refunds still to make (or stuck mid-claim), oldest first. */
+  findRefundsDue = async (staleBefore: Date, maxAttempts: number, limit = 50) =>
+    rideModel
+      .find(
+        {
+          passengers: {
+            $elemMatch: {
+              $or: [
+                {
+                  'refund.status': { $in: ['pending', 'failed'] },
+                  'refund.attempts': { $lt: maxAttempts },
+                },
+                { 'refund.status': 'processing', 'refund.claimedAt': { $lt: staleBefore } },
+              ],
+            },
+          },
+        },
+        { _id: 1 },
+      )
+      .sort({ updatedAt: 1 })
+      .limit(limit)
+      .lean();
 
   /**
    * Applies a planned edit only if the ride is still the driver's, still
@@ -181,6 +274,7 @@ export default class RideRepository {
           status: 1,
           riderId: 1,
           'passengers.id': 1,
+          'passengers.refund.status': 1,
         },
       )
       .sort({ rideDate: -1, _id: -1 })

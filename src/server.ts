@@ -8,6 +8,7 @@ import { logger } from './observability/logger';
 
 const rideController = new RideController();
 import { connectDB, disconnectDB } from './config/mongo';
+import { startRefundRetries } from './useCases/refunds';
 import RideRepository from './repositories/rideRepo';
 
 // proto/ sits at the repo root, one level above both src/ and dist/.
@@ -56,6 +57,8 @@ async function start(): Promise<void> {
     );
   });
   logger.info(`Ride-Service gRPC server listening on ${address}`);
+  // Finish refunds that failed or were interrupted, now and every few minutes.
+  startRefundRetries();
 }
 
 async function shutdown(signal: string): Promise<void> {
