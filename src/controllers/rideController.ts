@@ -169,6 +169,18 @@ export default class RideController {
     }
   };
 
+  getUserRides = async (
+    call: { request: { userId: string } },
+    callback: (error: Error | null, response: unknown) => void,
+  ) => {
+    try {
+      callback(null, await rideUseCase.getUserRides(call.request.userId));
+    } catch (error) {
+      logger.error('Error fetching ride history:', error);
+      callback(null, { rides: [], error: (error as Error).message });
+    }
+  };
+
   cancelRide = async (
     call: {
       request: {

@@ -40,6 +40,7 @@ server.addService(
     PaymentSuccess: rideController.paymentSuccess,
     GetRides: rideController.getRides,
     CancelRide: rideController.cancelRide,
+    GetUserRides: rideController.getUserRides,
   }),
 );
 

@@ -146,6 +146,8 @@ RideSchema.pre('validate', function () {
 RideSchema.index({ rideDate: 1, status: 1, start_location: '2dsphere' });
 RideSchema.index({ end_location: '2dsphere' });
 RideSchema.index({ riderId: 1, rideDate: 1 });
+// Ride history: the rides a user has a seat on.
+RideSchema.index({ 'passengers.id': 1, rideDate: -1 });
 
 // Create the Ride model
 const rideModel = mongoose.model<RideInterface>('Rides', RideSchema);

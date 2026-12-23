@@ -193,3 +193,51 @@ describe('wallet ledger', () => {
     expect(wallet!.transactions.filter((t) => t.paymentId === 'pay_dup')).toHaveLength(1);
   });
 });
+
+describe('ride history (getUserRides)', () => {
+  // Imported here so the other suites don't load mail and payment setup.
+  const history = async (userId: string) => {
+    const { default: RideUseCase } = await import('../src/useCases/rideUseCase');
+    return new RideUseCase().getUserRides(userId);
+  };
+
+  it('lists rides the user drives and rides they have a seat on, newest first', async () => {
+    const older = await makeRide({ rideDate: new Date('2030-05-01T00:00:00.000Z') });
+    const booked = await makeRide({
+      riderId: 'driver-2',
+      rideDate: new Date('2030-05-08T00:00:00.000Z'),
+      numSeats: 1,
+      passengers: [passenger(1), { ...passenger(2), id: 'driver-1' }],
+    });
+    const newer = await makeRide({ rideDate: new Date('2030-05-09T00:00:00.000Z') });
+    await makeRide({ riderId: 'someone-else' }); // not theirs
+
+    const { rides: list } = await history('driver-1');
+
+    expect(list.map((r) => r._id)).toEqual([
+      String(newer._id),
+      String(booked._id),
+      String(older._id),
+    ]);
+    expect(list.map((r) => r.role)).toEqual(['driver', 'passenger', 'driver']);
+  });
+
+  it('gives a passenger seat counts but no other passengers', async () => {
+    await makeRide({
+      riderId: 'driver-2',
+      numSeats: 0,
+      passengers: [passenger(1), passenger(2), passenger(2)],
+    });
+
+    const [ride] = (await history('p2')).rides;
+
+    expect(ride).toMatchObject({ role: 'passenger', seatsLeft: 0, seatsBooked: 3, mySeats: 2 });
+    expect(ride).not.toHaveProperty('passengers');
+    expect(ride.rideDate).toBe(`${DAY}T09:00:00.000Z`);
+  });
+
+  it('returns nothing without a user id', async () => {
+    await makeRide();
+    expect((await history('')).rides).toEqual([]);
+  });
+});

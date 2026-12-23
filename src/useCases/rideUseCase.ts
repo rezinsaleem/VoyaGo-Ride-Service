@@ -333,6 +333,32 @@ export default class PublishRideUseCase {
     }
   };
 
+  /** A user's ride history; a passenger gets seat counts but never other passengers. */
+  getUserRides = async (userId: string) => {
+    if (!userId) return { rides: [] };
+    const rides = await rideRepository.findByUser(userId);
+    return {
+      rides: rides.map((ride) => {
+        const driving = ride.riderId === userId;
+        return {
+          _id: String(ride._id),
+          role: driving ? 'driver' : 'passenger',
+          start_address: ride.start_address,
+          end_address: ride.end_address,
+          rideDate: new Date(ride.rideDate).toISOString(),
+          rideTime: ride.rideTime,
+          duration: ride.duration,
+          pricePerSeat: ride.pricePerSeat,
+          seatsLeft: Math.max(ride.numSeats, 0),
+          seatsBooked: ride.passengers.length,
+          mySeats: driving ? 0 : ride.passengers.filter((p) => p.id === userId).length,
+          status: ride.status,
+          riderId: ride.riderId,
+        };
+      }),
+    };
+  };
+
   cancelRide = async (id: string, requesterId: string): Promise<{ message: string }> => {
     try {
       if (!requesterId) return { message: 'Forbidden' };

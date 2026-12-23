@@ -9,6 +9,34 @@ service Ride {
   rpc PaymentSuccess(PaymentSuccessRequest) returns (PaymentSuccessResponse);
   rpc GetRides(Empty) returns (GetRidesResponse);
   rpc CancelRide(CancelRideRequest) returns (PaymentSuccessResponse);
+  // Rides the user drives or has a seat on, newest first.
+  rpc GetUserRides(GetUserRidesRequest) returns (GetUserRidesResponse);
+}
+
+message GetUserRidesRequest {
+  // Authenticated caller, set by the gateway.
+  string userId = 1;
+}
+
+// One line of a user's ride history. A passenger sees seat counts, never other passengers.
+message UserRide {
+  string _id = 1;
+  string role = 2;              // "driver" or "passenger"
+  string start_address = 3;
+  string end_address = 4;
+  string rideDate = 5;          // ISO, the ride's day at UTC midnight
+  string rideTime = 6;
+  string duration = 7;
+  float pricePerSeat = 8;
+  int32 seatsLeft = 9;
+  int32 seatsBooked = 10;
+  int32 mySeats = 11;           // seats this user booked; 0 for the driver
+  string status = 12;
+  string riderId = 13;
+}
+
+message GetUserRidesResponse {
+  repeated UserRide rides = 1;
 }
 
 message CancelRideRequest {

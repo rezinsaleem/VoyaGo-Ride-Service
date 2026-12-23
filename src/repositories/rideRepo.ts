@@ -144,5 +144,28 @@ export default class RideRepository {
     }
   };
 
-  // Add other methods as needed (e.g., updateRide, deleteRide, etc.)
+  /**
+   * Rides `userId` drives or has a seat on, newest day first, capped at `limit`.
+   * Each side of the $or has its own index (riderId, passengers.id).
+   */
+  findByUser = async (userId: string, limit = 100) =>
+    rideModel
+      .find(
+        { $or: [{ riderId: userId }, { 'passengers.id': userId }] },
+        {
+          start_address: 1,
+          end_address: 1,
+          rideDate: 1,
+          rideTime: 1,
+          duration: 1,
+          pricePerSeat: 1,
+          numSeats: 1,
+          status: 1,
+          riderId: 1,
+          'passengers.id': 1,
+        },
+      )
+      .sort({ rideDate: -1, _id: -1 })
+      .limit(limit)
+      .lean();
 }
