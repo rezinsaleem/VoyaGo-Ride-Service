@@ -41,6 +41,7 @@ server.addService(
     GetRides: rideController.getRides,
     CancelRide: rideController.cancelRide,
     GetUserRides: rideController.getUserRides,
+    UpdateRide: rideController.updateRide,
   }),
 );
 

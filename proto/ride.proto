@@ -11,6 +11,30 @@ service Ride {
   rpc CancelRide(CancelRideRequest) returns (PaymentSuccessResponse);
   // Rides the user drives or has a seat on, newest first.
   rpc GetUserRides(GetUserRidesRequest) returns (GetUserRidesResponse);
+  // The driver changes the day, time, seats, price, car or note of their ride.
+  rpc UpdateRide(UpdateRideRequest) returns (UpdateRideResponse);
+}
+
+message UpdateRideRequest {
+  string id = 1;
+  // Authenticated caller, set by the gateway; only the ride's driver may edit.
+  string requesterId = 2;
+  string rideDate = 3;
+  string rideTime = 4;          // "06:30 AM"
+  int32 numSeats = 5;           // seats offered in total, booked ones included
+  float pricePerSeat = 6;
+  string car = 7;
+  string additionalInfo = 8;
+}
+
+message UpdateRideResponse {
+  // "success", or why not: "Forbidden", "Ride not found", a conflict or a validation message.
+  string message = 1;
+  // "invalid" or "conflict" when message isn't "success" or one of the two above.
+  string reason = 2;
+  // Passengers already booked; the driver should tell them when the schedule moved.
+  int32 seatsBooked = 3;
+  bool scheduleChanged = 4;
 }
 
 message GetUserRidesRequest {

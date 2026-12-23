@@ -6,6 +6,8 @@ import WalletRepository from '../repositories/walletRepo';
 import Razorpay from 'razorpay';
 import { requireEnv } from '../config/env';
 import { logger } from '../observability/logger';
+import { clashesWith } from '../utilities/schedule';
+import { RideChanges, planRideEdit } from '../utilities/rideEdit';
 
 /** Emails are best-effort: a mail failure must never fail (or crash) a booking. */
 const notify = (to: string, subject: string, text: string) =>
@@ -58,45 +60,10 @@ export default class PublishRideUseCase {
       const dateToCheck = `${date}T00:00:00.000+00:00`;
       // Find existing rides for the same date
       const existingRides = await rideRepository.findActiveRide(riderId, dateToCheck);
-      if (existingRides.length > 0) {
-        // Parse proposed start time
-        const proposedStartTime = new Date(rideDate);
-        const [proposedHours, proposedMinutes, proposedPeriod] = rideTime.split(/[: ]/);
-        proposedStartTime.setHours(
-          parseInt(proposedHours) +
-            (proposedPeriod === 'PM' && parseInt(proposedHours) !== 12 ? 12 : 0),
-          parseInt(proposedMinutes),
-        );
-
-        for (const ride of existingRides) {
-          const {
-            rideTime: existingRideTime,
-            duration: existingDuration,
-            rideDate: existingRideDate,
-          } = ride;
-
-          const existingRideStartTime = new Date(existingRideDate);
-          const [startHours, startMinutes, startPeriod] = existingRideTime.split(/[: ]/);
-          existingRideStartTime.setHours(
-            parseInt(startHours) + (startPeriod === 'PM' && parseInt(startHours) !== 12 ? 12 : 0),
-            parseInt(startMinutes),
-          );
-
-          const durationParts = existingDuration.split(' ');
-          const durationInMinutes =
-            parseInt(durationParts[0]) * 60 + (durationParts[2] ? parseInt(durationParts[2]) : 0);
-          const existingRideEndTime = new Date(existingRideStartTime);
-          existingRideEndTime.setMinutes(existingRideEndTime.getMinutes() + durationInMinutes);
-
-          const nextRideAllowedTime = new Date(existingRideEndTime);
-          nextRideAllowedTime.setHours(nextRideAllowedTime.getHours() + 2);
-
-          if (proposedStartTime < nextRideAllowedTime) {
-            return {
-              message: `Ride Already Exists, Select the start time which doesn't matters the other ride!`,
-            };
-          }
-        }
+      if (clashesWith(existingRides, rideTime, duration)) {
+        return {
+          message: `Ride Already Exists, Select the start time which doesn't matters the other ride!`,
+        };
       }
 
       const datePart = rideDate.split('T')[0];
@@ -331,6 +298,48 @@ export default class PublishRideUseCase {
     } catch (error) {
       return { message: (error as Error).message };
     }
+  };
+
+  /** The driver edits their ride; see planRideEdit for what may change. */
+  updateRide = async (id: string, requesterId: string, changes: RideChanges) => {
+    const fail = (message: string, reason = '') => ({ message, reason, seatsBooked: 0 });
+    if (!requesterId) return fail('Forbidden');
+    const ride = await rideRepository.findById(id).catch(() => null);
+    if (!ride) return fail('Ride not found');
+    if (ride.riderId !== requesterId) return fail('Forbidden');
+
+    const plan = planRideEdit(ride, changes);
+    if (!plan.ok) return fail(plan.message, plan.reason);
+
+    if (plan.scheduleChanged) {
+      const sameDay = await rideRepository.findActiveRide(
+        requesterId,
+        plan.update.rideDate.toISOString(),
+      );
+      const others = sameDay.filter((r) => String(r._id) !== String(ride._id));
+      if (clashesWith(others, plan.update.rideTime, ride.duration)) {
+        return fail('You have another ride within two hours of that time', 'conflict');
+      }
+    }
+
+    const saved = await rideRepository.updateIfUnchanged(
+      id,
+      requesterId,
+      plan.booked,
+      plan.update as unknown as Record<string, unknown>,
+    );
+    if (!saved) {
+      return fail(
+        'Someone booked a seat while you were editing. Reload and try again.',
+        'conflict',
+      );
+    }
+    return {
+      message: 'success',
+      reason: '',
+      seatsBooked: plan.booked,
+      scheduleChanged: plan.scheduleChanged,
+    };
   };
 
   /** A user's ride history; a passenger gets seat counts but never other passengers. */

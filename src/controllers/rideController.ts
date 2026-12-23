@@ -1,6 +1,7 @@
 import RideUseCase from '../useCases/rideUseCase';
 import { RideRequest, RideSearchRequest } from '../utilities/interface';
 import { logger } from '../observability/logger';
+import { RideChanges } from '../utilities/rideEdit';
 
 const rideUseCase = new RideUseCase();
 
@@ -166,6 +167,19 @@ export default class RideController {
     } catch (error) {
       logger.error('Error fetching Rides:', error);
       callback(null, { error: (error as Error).message });
+    }
+  };
+
+  updateRide = async (
+    call: { request: { id: string; requesterId: string } & RideChanges },
+    callback: (error: Error | null, response: unknown) => void,
+  ) => {
+    const { id, requesterId, ...changes } = call.request;
+    try {
+      callback(null, await rideUseCase.updateRide(id, requesterId, changes));
+    } catch (error) {
+      logger.error('Error updating ride:', error);
+      callback(null, { message: (error as Error).message });
     }
   };
 

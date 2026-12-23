@@ -241,3 +241,61 @@ describe('ride history (getUserRides)', () => {
     expect((await history('')).rides).toEqual([]);
   });
 });
+
+describe('updateRide', () => {
+  const edit = async (id: string, requesterId: string, o: Record<string, unknown> = {}) => {
+    const { default: RideUseCase } = await import('../src/useCases/rideUseCase');
+    return new RideUseCase().updateRide(id, requesterId, {
+      rideDate: DAY,
+      rideTime: '09:00 AM',
+      numSeats: 3,
+      pricePerSeat: 300,
+      car: 'Swift',
+      additionalInfo: '',
+      ...o,
+    });
+  };
+
+  it('lets the driver change their ride, storing seats left', async () => {
+    const ride = await makeRide({ numSeats: 2, passengers: [passenger(1)] });
+    const res = await edit(String(ride._id), 'driver-1', { rideTime: '10:30 AM', numSeats: 4 });
+    expect(res).toMatchObject({ message: 'success', seatsBooked: 1, scheduleChanged: true });
+    const saved = await rideModel.findById(ride._id).lean();
+    expect(saved).toMatchObject({ rideTime: '10:30 AM', numSeats: 3 });
+  });
+
+  it('refuses anyone but the driver, and unknown rides', async () => {
+    const ride = await makeRide();
+    expect((await edit(String(ride._id), 'someone-else')).message).toBe('Forbidden');
+    expect((await edit(String(new mongoose.Types.ObjectId()), 'driver-1')).message).toBe(
+      'Ride not found',
+    );
+  });
+
+  it('does not save when a seat was booked after the ride was read', async () => {
+    const ride = await makeRide();
+    // The edit was planned against 0 passengers; a booking lands before the write.
+    await rides.bookSeat(String(ride._id), passenger(1), 'pay_race');
+    const saved = await rides.updateIfUnchanged(String(ride._id), 'driver-1', 0, { numSeats: 1 });
+    expect(saved).toBeNull();
+    const after = await rideModel.findById(ride._id).lean();
+    expect(after).toMatchObject({ numSeats: 2 });
+    expect(after!.passengers).toHaveLength(1);
+  });
+
+  it("won't move a ride onto another of the driver's rides that day", async () => {
+    // Ride days are stored at UTC midnight, as the app sends them.
+    const midnight = new Date(`${DAY}T00:00:00.000Z`);
+    await makeRide({ rideTime: '01:00 PM', rideDate: midnight }); // 2 hours: 1-3 PM
+    const ride = await makeRide({ rideTime: '06:00 AM', rideDate: midnight });
+    // Moving earlier in the morning is fine; onto the afternoon ride is not.
+    expect((await edit(String(ride._id), 'driver-1', { rideTime: '07:00 AM' })).message).toBe(
+      'success',
+    );
+    const res = await edit(String(ride._id), 'driver-1', { rideTime: '02:00 PM' });
+    expect(res).toMatchObject({
+      reason: 'conflict',
+      message: expect.stringMatching(/another ride/),
+    });
+  });
+});

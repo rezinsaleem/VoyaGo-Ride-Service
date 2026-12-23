@@ -145,6 +145,24 @@ export default class RideRepository {
   };
 
   /**
+   * Applies a planned edit only if the ride is still the driver's, still
+   * available, and still has exactly `booked` passengers. A seat booked between
+   * reading the ride and saving makes this a no-op (returns null) instead of
+   * writing a seat count that no longer adds up.
+   */
+  updateIfUnchanged = async (
+    id: string,
+    riderId: string,
+    booked: number,
+    update: Record<string, unknown>,
+  ) =>
+    rideModel.findOneAndUpdate(
+      { _id: id, riderId, status: 'available', passengers: { $size: booked } },
+      { $set: update },
+      { new: true },
+    );
+
+  /**
    * Rides `userId` drives or has a seat on, newest day first, capped at `limit`.
    * Each side of the $or has its own index (riderId, passengers.id).
    */
