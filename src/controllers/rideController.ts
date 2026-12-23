@@ -184,12 +184,15 @@ export default class RideController {
   };
 
   cancelBooking = async (
-    call: { request: { id: string; passengerId: string } },
+    call: { request: { id: string; passengerId: string; riderName?: string; riderEmail?: string } },
     callback: (error: Error | null, response: unknown) => void,
   ) => {
     try {
-      const { id, passengerId } = call.request;
-      callback(null, await rideUseCase.cancelBooking(id, passengerId));
+      const { id, passengerId, riderName, riderEmail } = call.request;
+      callback(
+        null,
+        await rideUseCase.cancelBooking(id, passengerId, { name: riderName, email: riderEmail }),
+      );
     } catch (error) {
       logger.error('Error cancelling booking:', error);
       callback(null, { message: (error as Error).message });

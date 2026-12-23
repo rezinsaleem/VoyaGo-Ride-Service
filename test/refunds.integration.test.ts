@@ -385,3 +385,63 @@ describe('releaseBooking races', () => {
     });
   });
 });
+
+describe('telling the other side', () => {
+  const mailsTo = (to: string) =>
+    vi.mocked(sendMail).mock.calls.filter(([address]) => address === to);
+  const edit = (id: string, o: Record<string, unknown>) =>
+    useCase.updateRide(id, DRIVER, {
+      rideDate: '2030-05-10',
+      rideTime: '09:00 AM',
+      numSeats: 3,
+      pricePerSeat: 790,
+      car: 'Swift',
+      additionalInfo: '',
+      ...o,
+    });
+
+  it('emails the driver when a passenger cancels', async () => {
+    const id = await rideWithPaidSeats({ id: 'p1', paise: 79000 }, { id: 'p2', paise: 79000 });
+
+    await useCase.cancelBooking(id, 'p1', { name: 'Dee', email: 'dee@x.dev' });
+
+    const [[, subject, text]] = mailsTo('dee@x.dev');
+    expect(subject).toBe('P1 cancelled their booking');
+    expect(text).toContain('P1 cancelled 1 seat on your ride from Kochi, Kerala, India');
+    expect(text).toContain('2 seats now free');
+    expect(text).toContain('full refund');
+  });
+
+  it("doesn't email the driver when the cancellation fails", async () => {
+    const id = await rideWithPaidSeats({ id: 'p1', paise: 79000 });
+    await useCase.cancelBooking(id, 'stranger', { name: 'Dee', email: 'dee@x.dev' });
+    expect(mailsTo('dee@x.dev')).toHaveLength(0);
+  });
+
+  it('emails each booked passenger once when the driver moves the time', async () => {
+    const id = await rideWithPaidSeats({ id: 'p1', paise: 79000 }, { id: 'p2', paise: 79000 });
+    // p1 holds a second seat, from a second payment.
+    await rideModel.updateOne(
+      { _id: id },
+      {
+        $push: { passengers: { id: 'p1', name: 'P1', email: 'p1@x.dev', paymentId: 'pay_p1b' } },
+        $inc: { numSeats: -1 },
+      },
+    );
+    expect((await edit(id, { rideTime: '10:30 AM' })).message).toBe('success');
+
+    expect(mailsTo('p1@x.dev')).toHaveLength(1);
+    const [[, subject, text]] = mailsTo('p2@x.dev');
+    expect(subject).toBe('Your ride to Thrissur, Kerala, India has changed');
+    expect(text).toContain('Dee changed the ride');
+    expect(text).toContain('at 10:30 AM (was Fri 10 May at 09:00 AM)');
+  });
+
+  it('stays quiet when only the free seats change, or nobody has booked', async () => {
+    const booked = await rideWithPaidSeats({ id: 'p1', paise: 79000 });
+    expect((await edit(booked, { numSeats: 2 })).message).toBe('success');
+    const empty = await rideWithPaidSeats();
+    expect((await edit(empty, { rideTime: '06:00 PM' })).message).toBe('success');
+    expect(sendMail).not.toHaveBeenCalled();
+  });
+});

@@ -11,12 +11,14 @@ import type { Passenger } from '../entities/ride';
 import { logger } from '../observability/logger';
 import { clashesWith } from '../utilities/schedule';
 import { RideChanges, planRideEdit } from '../utilities/rideEdit';
+import { Mail, bookingCancelledMail, rideChangedMails } from '../utilities/notices';
 
 /** Emails are best-effort: a mail failure must never fail (or crash) a booking. */
 const notify = (to: string, subject: string, text: string) =>
   sendMail(to, subject, text).catch((err: Error) =>
     logger.error(`Failed to send "${subject}" email:`, err.message),
   );
+const send = (mail: Mail | null) => mail && notify(mail.to, mail.subject, mail.text);
 
 function validateRide(
   numSeats: number,
@@ -337,6 +339,17 @@ export default class PublishRideUseCase {
         'conflict',
       );
     }
+    if (plan.booked > 0) {
+      // Passengers paid for this ride as it was: tell them what moved.
+      const before = ride.toObject();
+      const driverName = await walletRepository.nameOf(requesterId).catch(() => null);
+      rideChangedMails(
+        before,
+        { ...before, ...plan.update },
+        before.passengers,
+        driverName ?? undefined,
+      ).forEach(send);
+    }
     return {
       message: 'success',
       reason: '',
@@ -349,7 +362,11 @@ export default class PublishRideUseCase {
    * A passenger cancels their booking: every seat they hold on the ride goes
    * back on sale, refunded in full if it's at least 24 hours before departure.
    */
-  cancelBooking = async (id: string, passengerId: string) => {
+  cancelBooking = async (
+    id: string,
+    passengerId: string,
+    driver: { name?: string; email?: string } = {},
+  ) => {
     const fail = (message: string, reason = '') => ({ message, reason, seatsReleased: 0 });
     const ride = passengerId ? await rideRepository.findById(id).catch(() => null) : null;
     if (!ride) return fail('Ride not found');
@@ -362,6 +379,16 @@ export default class PublishRideUseCase {
 
     const released = await rideRepository.releaseBooking(id, passengerId, seats, refundable);
     if (!released) return fail('Your booking changed meanwhile. Reload and try again.', 'conflict');
+    send(
+      bookingCancelledMail(
+        ride,
+        driver,
+        seats[0].name,
+        seats.length,
+        Math.max(released.numSeats, 0),
+        refundable,
+      ),
+    );
 
     const paid = seats.filter((s: Passenger) => s.paymentId);
     const refundAmount = refundable

@@ -21,6 +21,9 @@ message CancelBookingRequest {
   string id = 1;
   // Authenticated caller, set by the gateway: the passenger whose seats are released.
   string passengerId = 2;
+  // The driver, looked up by the gateway, so they can be told; empty skips the email.
+  string riderName = 3;
+  string riderEmail = 4;
 }
 
 message CancelBookingResponse {
@@ -54,7 +57,7 @@ message UpdateRideResponse {
   string message = 1;
   // "invalid" or "conflict" when message isn't "success" or one of the two above.
   string reason = 2;
-  // Passengers already booked; the driver should tell them when the schedule moved.
+  // Passengers already booked; they are emailed when the day, time, car or note changed.
   int32 seatsBooked = 3;
   bool scheduleChanged = 4;
 }
